@@ -47,3 +47,19 @@ REMAINING (by priority):
 10. Hygiene: 24 F841 in tests, `openai.py` alias, `ultron/tests/` inside the package, duplicate dashboard, stale docs/*.md and root clutter, 130+ uncommitted changes to review and commit.
 11. Not run: pip-audit, secret scan of git history, vulture dead-code scan, frontend walk-through in a browser, packaging build.
 12. Project naming (Ultron vs JARVIS) and streaming responses are product decisions.
+
+## Status after Stage 3 (follow-up pass)
+
+Verified live or by running tools:
+- Confirmation dialog: rendered in a real browser for a CRITICAL `execute_command` (echo only). Deny clicked in the UI reached the server and `/api/execute` returned 403. The Allow click was not performed by the assistant (approving a prompt is left to the operator); the allow path is covered by unit tests.
+- Real Playwright + Chromium: navigate, read title/text, fill, click and screenshot succeeded against a local page. The "unavailable" session is used only when Playwright is not installed.
+- CI workflow parsed with PyYAML: jobs test, lint, typecheck, audit, build; build needs test, lint, typecheck. Not run on GitHub.
+- pip-audit: 66 findings in the dev environment (certifi, pillow, urllib3, pyasn1, opentelemetry-api, setuptools, pip). Upgraded in the venv; re-audit reports none; full suite still passes (1329).
+- Git history scan for key-shaped strings and key/cert files across all 25 commits: nothing found.
+
+Corrections / changes:
+- Android-only tools were already gated (`ultron/tools/catalog.py`, modules that import `_termux` are skipped off-Android). The earlier "registered on Windows" claim was wrong; the registry has 105 tools and none of the Termux ones.
+- `LocalSandbox` no longer passes credential-looking environment variables (KEY, TOKEN, SECRET, PASSWORD, ...) to commands. `RestrictedSandbox` is no longer a placeholder: it starts commands with an allow-listed environment. Neither is an isolation boundary, and nothing in the app uses them yet.
+- 24 unused-variable (F841) findings in tests fixed; `ruff check tests` is clean.
+
+Still BLOCKED here: real Ollama server (not installed), Android compile (no JDK/SDK), GitHub CI run and PR (no `gh`), desktop shutdown/tray (excluded by request).
