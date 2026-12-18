@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from ultron.errors import ProviderError
 from ultron.llm.base import LLMProvider, ProviderResult, ToolCall, ToolResult
 
 if TYPE_CHECKING:
@@ -20,6 +21,27 @@ if TYPE_CHECKING:
 logger = logging.getLogger("ultron.llm.openai")
 
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+def _nullable_optionals(schema: dict[str, Any]) -> dict[str, Any]:
+    """Let optional parameters be null.
+
+    Models routinely send ``"timezone": null`` for an optional argument, and
+    strict providers (Groq) reject the whole call with HTTP 400 because the
+    schema said ``string``. Tools already treat a missing and a null optional
+    the same way, so the schema is widened rather than the call rejected.
+    """
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return schema
+    required = set(schema.get("required") or [])
+    out: dict[str, Any] = {}
+    for name, prop in props.items():
+        t = prop.get("type") if isinstance(prop, dict) else None
+        if name not in required and isinstance(t, str):
+            prop = {**prop, "type": [t, "null"]}
+        out[name] = prop
+    return {**schema, "properties": out}
 
 
 class OpenAIProvider(LLMProvider):
@@ -79,7 +101,7 @@ class OpenAIProvider(LLMProvider):
                         "function": {
                             "name": spec.name,
                             "description": spec.description,
-                            "parameters": spec.parameters,
+                            "parameters": _nullable_optionals(spec.parameters),
                         },
                     }
                 )
@@ -87,6 +109,16 @@ class OpenAIProvider(LLMProvider):
             payload["tool_choice"] = "auto"
 
         response = self._post_with_retry(payload)
+        if response.status_code == 413:
+            raise ProviderError(
+                f"{self._base_url} rejected the request as too large (HTTP 413): "
+                f"{len(payload.get('tools', []))} tools and {len(self._messages)} messages were "
+                "sent. Start a new conversation, or use a provider/model with a larger "
+                "request limit.",
+                provider=self.name,
+                model=self._model,
+                retryable=False,
+            )
         response.raise_for_status()
         return self._parse_response(response.json())
 

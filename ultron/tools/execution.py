@@ -80,6 +80,11 @@ class ToolExecutor:
                 arguments=arguments,
             )
 
+        # Models send null for optional arguments they are not using. Treat that
+        # as "not provided" (required ones stay and fail validation as before).
+        required = set(getattr(tool.spec, "parameters", {}).get("required") or [])
+        arguments = {k: v for k, v in arguments.items() if v is not None or k in required}
+
         # 2. Parameter Validation
         if hasattr(tool, "validate_parameters") and callable(
             getattr(tool, "validate_parameters", None)

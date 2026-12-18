@@ -17,6 +17,26 @@ from ultron.llm.base import LLMProvider, ToolCall, ToolResult
 from ultron.tools import Tool, ToolExecutionResult, ToolExecutor, ToolRegistry
 from ultron.tools.catalog import default_catalog
 
+# Offered when a request matches no tool by phrase or keyword (greetings, general
+# questions). Small, low-risk and broadly useful, so the model is never left
+# empty-handed but the request stays small. Sending the whole catalog here put
+# ~12k tokens of schemas on every turn and providers with small request limits
+# answered 413 Payload Too Large.
+CORE_TOOL_NAMES = (
+    "get_current_time",
+    "get_system_info",
+    "read_file",
+    "search_files",
+    "fetch_webpage",
+    "vane_search",
+    "open_app",
+    "open_url",
+    "take_screenshot",
+    "get_clipboard",
+    "remember",
+    "recall",
+)
+
 
 @dataclass
 class ToolEvent:
@@ -76,8 +96,8 @@ class Agent:
 
         - tools named explicitly by a routing phrase always win;
         - everything within `max_tools` of the best token score is kept;
-        - if that yields nothing, the full registry is returned rather than
-          silently showing the model no tools at all.
+        - if that yields nothing, a small core set (`CORE_TOOL_NAMES`) is
+          returned rather than the whole catalog or no tools at all.
 
         This only narrows what the model is *offered*. Execution still resolves
         against the full registry, so a tool the model somehow reaches for
@@ -108,7 +128,12 @@ class Agent:
                 keep = set(near[:max_tools])
                 return [t for t in self._registry.all() if t.name in keep]
 
-        return self._registry.all()
+        core = [t for t in self._registry.all() if t.name in CORE_TOOL_NAMES]
+        if core:
+            return core
+        # A registry without any of the core tools (custom or test setups):
+        # fall back to a bounded slice instead of an unbounded request.
+        return self._registry.all()[:max_tools]
 
     def run(self, user_text: str, tools: list[Tool] | None = None) -> RunResult:
         """Run one turn.
