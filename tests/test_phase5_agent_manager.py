@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 from unittest.mock import MagicMock
 
 from ultron.agent_manager import AgentAvailability, AgentManager, AgentMessage, MessageType
@@ -12,7 +12,7 @@ from ultron.agents import AgentCapability, AgentSpec, BaseAgent
 class MockAgent(BaseAgent):
     """Minimal agent implementation for testing."""
 
-    def __init__(self, name: str, caps: List[AgentCapability], tools: Optional[List[str]] = None):
+    def __init__(self, name: str, caps: list[AgentCapability], tools: list[str] | None = None):
         spec = AgentSpec(
             name=name,
             description=f"Mock {name} agent",
@@ -22,7 +22,7 @@ class MockAgent(BaseAgent):
         provider = MagicMock()
         super().__init__(provider, [], spec)
 
-    def run(self, user_text: str, context: Optional[Dict[str, Any]] = None) -> str:
+    def run(self, user_text: str, context: dict[str, Any] | None = None) -> str:
         return f"Executed: {user_text}"
 
 
@@ -193,7 +193,7 @@ class TestAgentManager:
     def test_custom_handler(self):
         manager = AgentManager()
 
-        def handler(msg: AgentMessage) -> Optional[AgentMessage]:
+        def handler(msg: AgentMessage) -> AgentMessage | None:
             return AgentMessage.task_result(
                 sender=msg.receiver,
                 receiver=msg.sender,

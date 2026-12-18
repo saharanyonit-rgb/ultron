@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
-from ultron.goal import Goal, GoalComplexity, GoalEngine, GoalPriority, GoalStatus
+from ultron.goal import Goal, GoalComplexity, GoalPriority, GoalStatus
 from ultron.llm.base import ProviderResult
 from ultron.llm_planner import LLMGoalPlanner
 from ultron.planner_v5 import PlanningError
@@ -278,7 +278,7 @@ class TestLLMPlannerBlockedGoal:
 
         try:
             planner.plan(goal)
-            assert False, "Should have raised PlanningError"
+            raise AssertionError("Should have raised PlanningError")
         except PlanningError:
             pass
 
@@ -291,7 +291,7 @@ class TestLLMPlannerBlockedGoal:
 
         try:
             planner.plan(goal)
-            assert False, "Should have raised PlanningError"
+            raise AssertionError("Should have raised PlanningError")
         except PlanningError:
             pass
 

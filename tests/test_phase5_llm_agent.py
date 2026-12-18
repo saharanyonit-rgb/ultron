@@ -12,8 +12,8 @@ from ultron.agents.llm_agent import (
     AgentTrace,
     LLMAgent,
 )
-from ultron.llm.base import ProviderResult, ToolCall, ToolResult
-from ultron.tools import Tool, ToolSpec
+from ultron.llm.base import ProviderResult, ToolCall
+from ultron.tools import ToolSpec
 
 
 def _mock_provider(responses):

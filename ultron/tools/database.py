@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 # only ever calls `run(**validated_kwargs)` — hence the `override` ignores.

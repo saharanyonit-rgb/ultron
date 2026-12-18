@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from ultron.status import (
+    CallbackSubscriber,
     StatusEvent,
     StatusReporter,
     StatusUpdate,
-    CallbackSubscriber,
 )
 
 

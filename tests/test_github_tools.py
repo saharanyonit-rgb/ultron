@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from ultron.tools import ALL_TOOLS, ToolRegistry
 from ultron.tools.github_tool import (
     GitHubCloneTool,
@@ -11,12 +9,10 @@ from ultron.tools.github_tool import (
     GitHubPullTool,
     GitHubPushTool,
     GitHubSearchTool,
-    _api,
     _env_token,
     _git,
     _normalize_repo,
 )
-
 
 SEARCH_ITEMS = {
     "success": True,

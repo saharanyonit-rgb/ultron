@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from ultron.goal import Goal, GoalComplexity, GoalEngine
 from ultron.planner_v5 import GoalPlanner, PlanningError
-from ultron.task import TaskGraph, TaskStatus
 
 
 class TestGoalPlanner:
@@ -59,7 +58,7 @@ class TestGoalPlanner:
         )
         try:
             planner.plan(goal)
-            assert False, "Should have raised PlanningError"
+            raise AssertionError("Should have raised PlanningError")
         except PlanningError:
             pass
 

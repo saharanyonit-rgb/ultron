@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from ultron.models import ExecutionResult, ExecutionStatus
 from ultron.verification_v5 import (
-    TaskVerificationResult,
     VerificationCheck,
     VerificationCheckType,
     VerificationEngine,

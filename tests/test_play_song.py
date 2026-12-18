@@ -6,7 +6,7 @@ import pytest
 
 from ultron.browser import BrowserAction, BrowserResult
 from ultron.tools import ALL_TOOLS, ToolRegistry
-from ultron.tools.browser_tools import PlaySongTool, get_shared_browser, get_browser_tools
+from ultron.tools.browser_tools import PlaySongTool, get_browser_tools, get_shared_browser
 
 
 @pytest.fixture(autouse=True)

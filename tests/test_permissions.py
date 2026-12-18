@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-from ultron.actions import PermissionDecision, PermissionGate
+from ultron.actions import PermissionGate
 from ultron.actions.permissions import CLIPermissionGate, SecurePermissionGate
 from ultron.tools.base import Tool
 

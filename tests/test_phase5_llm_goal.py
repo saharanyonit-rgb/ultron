@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
-from ultron.goal import Goal, GoalComplexity, GoalEngine, GoalPriority, GoalStatus
+from ultron.goal import Goal, GoalComplexity, GoalPriority, GoalStatus
 from ultron.llm.base import ProviderResult
 from ultron.llm_goal import LLMGoalEngine
 

@@ -6,8 +6,6 @@ This tool gives JARVIS complete control over the PC.
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import logging
 import subprocess
 import sys
@@ -15,6 +13,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 # only ever calls `run(**validated_kwargs)` — hence the `override` ignores.

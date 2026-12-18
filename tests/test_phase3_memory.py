@@ -1,9 +1,10 @@
 """Tests for semantic memory (ultron.memory.semantic)."""
 from __future__ import annotations
-import json
-from pathlib import Path
-from ultron.memory.semantic import SemanticMemory, _extract_keywords, _compute_relevance
+
+from ultron.memory.semantic import SemanticMemory, _compute_relevance, _extract_keywords
 from ultron.models import MemoryRecord, MemoryType
+
+
 def test_add_record_with_keywords(tmp_path):
     path = tmp_path / "memory.jsonl"
     mem = SemanticMemory(path)

@@ -7,13 +7,12 @@ citations. Vane runs SearxNG + an LLM/embedding provider on your own machine.
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import os
 from typing import Any
 
 import httpx
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 DEFAULT_BASE_URL = "http://127.0.0.1:3000"

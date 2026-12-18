@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import logging
 import subprocess
 from datetime import datetime
@@ -11,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ultron.platform import is_windows
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 logger = logging.getLogger("ultron.tools.vision")

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from typing import List, Optional
 
 from ultron.actions import PermissionGate
 from ultron.actions.audit_log import AuditLog
@@ -17,18 +16,18 @@ class FakeProvider(LLMProvider):
 
     name = "fake"
 
-    def __init__(self, script: List[ProviderResult]) -> None:
+    def __init__(self, script: list[ProviderResult]) -> None:
         self._script = list(script)
         self.calls = 0
-        self.fed: List[List[ToolResult]] = []
+        self.fed: list[list[ToolResult]] = []
 
-    def complete(self, text: Optional[str], tools) -> ProviderResult:
+    def complete(self, text: str | None, tools) -> ProviderResult:
         self.calls += 1
         if not self._script:
             return ProviderResult(text="(no more scripted steps)", tool_calls=[])
         return self._script.pop(0)
 
-    def feed_tool_results(self, results: List[ToolResult]) -> None:
+    def feed_tool_results(self, results: list[ToolResult]) -> None:
         self.fed.append(results)
 
 

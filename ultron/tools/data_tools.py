@@ -25,8 +25,11 @@ import statistics
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
+
+if TYPE_CHECKING:
+    import httpx
 
 from ultron.network_security import NetworkSecurityGuard
 from ultron.risk import RiskLevel
@@ -41,7 +44,9 @@ _FETCH_TIMEOUT = 30.0
 _MAX_FETCH_BYTES = 5 * 1024 * 1024
 
 
-def _read_source(text: str | None, path: str | None, limit: int = _MAX_FETCH_BYTES) -> tuple[str, str]:
+def _read_source(
+    text: str | None, path: str | None, limit: int = _MAX_FETCH_BYTES
+) -> tuple[str, str]:
     """Return `(content, origin)` from inline text or a file path."""
     if text:
         return text[:limit], "inline"
@@ -149,7 +154,7 @@ class _TextExtractor(HTMLParser):
         return re.sub(r"\s+", " ", joined).strip()
 
 
-def _fetch(url: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _fetch(url: str) -> tuple[httpx.Response | None, dict[str, Any] | None]:
     """Validate and fetch a URL. Returns `(response_dict, error_dict)`."""
     import httpx
 
@@ -178,8 +183,7 @@ class ParseCsv(Tool):
         "read table data",
     )
     description = (
-        "Parse CSV text or a .csv file into headers and row objects. Returns "
-        "at most 200 rows."
+        "Parse CSV text or a .csv file into headers and row objects. Returns at most 200 rows."
     )
     parameters = {
         "type": "object",
@@ -230,7 +234,9 @@ class ParseCsv(Tool):
         rows = []
         for record in body[:cap]:
             padded = list(record) + [""] * (len(headers) - len(record))
-            rows.append({h: _clip(v) for h, v in zip(headers, padded[: len(headers)], strict=False)})
+            rows.append(
+                {h: _clip(v) for h, v in zip(headers, padded[: len(headers)], strict=False)}
+            )
         return {
             "origin": origin,
             "headers": headers,
@@ -330,8 +336,9 @@ class SummarizeCsv(Tool):
                 entry["median"] = round(statistics.median(numbers), 4)
             else:
                 entry["numeric"] = False
-                top = sorted({v: present.count(v) for v in set(present)}.items(),
-                             key=lambda kv: -kv[1])[:5]
+                top = sorted(
+                    {v: present.count(v) for v in set(present)}.items(), key=lambda kv: -kv[1]
+                )[:5]
                 entry["most_common"] = [{"value": _clip(v), "count": c} for v, c in top]
             summary[header] = entry
         return {"origin": origin, "row_count": len(body), "columns": summary}
@@ -457,7 +464,8 @@ class QueryJson(Tool):
             "origin": origin,
             "path": path,
             "type": type(value).__name__,
-            "value": value if isinstance(value, (dict, list, int, float, bool, type(None)))
+            "value": value
+            if isinstance(value, (dict, list, int, float, bool, type(None)))
             else _clip(value),
         }
 
@@ -579,8 +587,9 @@ class ParseXml(Tool):
                 continue
             entry: dict[str, Any] = {}
             if element.attrib:
-                entry["attributes"] = {k.rsplit("}", 1)[-1]: _clip(v)
-                                       for k, v in element.attrib.items()}
+                entry["attributes"] = {
+                    k.rsplit("}", 1)[-1]: _clip(v) for k, v in element.attrib.items()
+                }
             text_value = (element.text or "").strip()
             if text_value:
                 entry["text"] = _clip(text_value)
@@ -714,7 +723,11 @@ class ExtractTables(Tool):
 
         cap = max(1, min(int(limit), _MAX_ROWS))
         tables = [
-            {"rows": t["rows"][:cap], "row_count": len(t["rows"]), "truncated": len(t["rows"]) > cap}
+            {
+                "rows": t["rows"][:cap],
+                "row_count": len(t["rows"]),
+                "truncated": len(t["rows"]) > cap,
+            }
             for t in parser.tables
         ]
         if index is not None:
@@ -776,6 +789,7 @@ class FetchWebpage(Tool):
         response, failure = _fetch(url)
         if failure:
             return failure
+        assert response is not None
         body = response.content[:_MAX_FETCH_BYTES]
         result: dict[str, Any] = {
             "status": response.status_code,
@@ -831,16 +845,13 @@ class DownloadFile(Tool):
         response, failure = _fetch(url)
         if failure:
             return failure
+        assert response is not None
         if response.status_code >= 400:
             return {"error": f"HTTP {response.status_code} for {url}"}
 
         parsed = urlparse(str(response.url))
         default_name = os.path.basename(parsed.path) or "download.bin"
-        target = (
-            Path(destination).expanduser()
-            if destination
-            else Path.cwd() / default_name
-        )
+        target = Path(destination).expanduser() if destination else Path.cwd() / default_name
         if target.exists() and not overwrite:
             return {"error": f"{target} already exists and overwrite is false"}
         if target.is_dir():

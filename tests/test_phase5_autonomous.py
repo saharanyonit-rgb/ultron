@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock
 
-from ultron.agents.llm_agent import AgentDecisionType
 from ultron.audit import AuditLogger
 from ultron.autonomous import (
     AutonomousConfig,
@@ -14,8 +13,8 @@ from ultron.autonomous import (
     TaskExecutionRecord,
 )
 from ultron.llm.base import ProviderResult, ToolCall
-from ultron.models import ExecutionResult, ExecutionStatus
-from ultron.task import Task, TaskPriority, TaskStatus
+from ultron.models import ExecutionStatus
+from ultron.task import Task
 from ultron.tools import ToolExecutor, ToolRegistry
 from ultron.tools.base import ToolSpec
 from ultron.tools.execution import ToolExecutionStatus

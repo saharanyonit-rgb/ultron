@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
-
 import pytest
 
 from ultron.errors import AuthenticationError, ProviderError, TimeoutError
-from ultron.llm.base import LLMProvider, ProviderResult, ToolCall, ToolResult
+from ultron.llm.base import LLMProvider, ProviderResult
 from ultron.llm.router import ProviderRouter
 
 

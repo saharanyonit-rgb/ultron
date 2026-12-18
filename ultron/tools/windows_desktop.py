@@ -128,8 +128,8 @@ else:
                 "Add-Type @'\n"
                 "using System;\nusing System.Runtime.InteropServices;\n"
                 "public class W {\n"
-                "  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();\n"
-                "  [DllImport(\"user32.dll\")] public static extern int GetWindowText(IntPtr h, "
+                '  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();\n'
+                '  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, '
                 "System.Text.StringBuilder s, int n);\n"
                 "}\n'@ -ErrorAction SilentlyContinue; "
                 "$h=[W]::GetForegroundWindow(); "
@@ -262,9 +262,7 @@ else:
                 return {"error": f"pid must be positive, got {target}"}
             if target == os.getpid():
                 return {"error": "refusing to terminate the JARVIS process itself"}
-            proc = run_powershell(
-                f"Stop-Process -Id {target} -Force -ErrorAction Stop", timeout=30
-            )
+            proc = run_powershell(f"Stop-Process -Id {target} -Force -ErrorAction Stop", timeout=30)
             if not ps_ok(proc):
                 return {"error": f"could not kill pid {target}: {ps_error(proc)}"}
             return {"killed": True, "pid": target}
@@ -602,7 +600,7 @@ else:
 
             def _volume_query() -> tuple[int, bool]:
                 script = (
-                    "Add-Type -Namespace U -Name A -MemberDefinition '[DllImport(\"user32.dll\")] "
+                    'Add-Type -Namespace U -Name A -MemberDefinition \'[DllImport("user32.dll")] '
                     "public static extern int waveOutGetVolume(IntPtr h, out int v);'; "
                     "$v=0; [void][U.A]::waveOutGetVolume([IntPtr]::Zero,[ref]$v); "
                     "Write-Output $v"
@@ -616,17 +614,18 @@ else:
                     return 0, False
                 return int(raw / 65535 * 100), bool(raw & 0x8000)
 
-            current, muted = _volume_query()
+            current_raw, muted = _volume_query()
+            current = current_raw if current_raw is not None else 50
 
             if mute is not None:
                 target = 0 if mute else (current or 50)
             elif level is not None:
                 target = max(0, min(int(level), 100))
             else:
-                target = max(0, min(int(current) + int(adjust), 100))
+                target = max(0, min(int(current) + int(adjust or 0), 100))
 
             script = (
-                "Add-Type -Namespace U -Name B -MemberDefinition '[DllImport(\"user32.dll\")] "
+                'Add-Type -Namespace U -Name B -MemberDefinition \'[DllImport("user32.dll")] '
                 "public static extern int waveOutSetVolume(IntPtr h, int v);'; "
                 f"[void][U.B]::waveOutSetVolume([IntPtr]::Zero,{int(target / 100 * 65535)}); "
                 "Write-Output 'ok'"

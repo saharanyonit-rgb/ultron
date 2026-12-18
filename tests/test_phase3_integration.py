@@ -2,37 +2,33 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
-
 from ultron.actions import PermissionGate
 from ultron.actions.audit_log import AuditLog
 from ultron.agents import AgentCapability, AgentRegistry
-from ultron.agents.research import ResearchAgent
 from ultron.agents.coding import CodingAgent
+from ultron.agents.research import ResearchAgent
 from ultron.agents.task import TaskAgent
 from ultron.core.agent import Agent
-from ultron.core.brain import Brain, BrainResponse, ResponseStatus, UserRequest
-from ultron.llm.base import LLMProvider, ProviderResult, ToolCall, ToolResult
-from ultron.memory import Memory
+from ultron.core.brain import Brain, ResponseStatus, UserRequest
+from ultron.llm.base import LLMProvider, ProviderResult, ToolResult
 from ultron.memory.semantic import SemanticMemory
-from ultron.models import MemoryType, MultiStepPlanStep, PlanStepStatus
-from ultron.planner import Planner, PlanExecutor
+from ultron.models import MultiStepPlanStep
+from ultron.planner import PlanExecutor, Planner
 from ultron.tools import ALL_TOOLS, ToolRegistry
-from ultron.verification import SemanticVerifier
 
 
 class ScriptedProvider(LLMProvider):
     name = "scripted"
 
-    def __init__(self, script: Optional[List[ProviderResult]] = None) -> None:
+    def __init__(self, script: list[ProviderResult] | None = None) -> None:
         self._script = list(script) if script else []
 
-    def complete(self, text: Optional[str], tools) -> ProviderResult:
+    def complete(self, text: str | None, tools) -> ProviderResult:
         if not self._script:
             return ProviderResult(text="default response")
         return self._script.pop(0)
 
-    def feed_tool_results(self, results: List[ToolResult]) -> None:
+    def feed_tool_results(self, results: list[ToolResult]) -> None:
         pass
 
 
@@ -114,15 +110,15 @@ def test_plan_execution_pipeline(tmp_path):
 class FakeProvider(LLMProvider):
     name = "fake"
 
-    def __init__(self, script: List[ProviderResult]) -> None:
+    def __init__(self, script: list[ProviderResult]) -> None:
         self._script = list(script)
         self.calls = 0
 
-    def complete(self, text: Optional[str], tools) -> ProviderResult:
+    def complete(self, text: str | None, tools) -> ProviderResult:
         self.calls += 1
         if not self._script:
             return ProviderResult(text="(no more steps)")
         return self._script.pop(0)
 
-    def feed_tool_results(self, results: List[ToolResult]) -> None:
+    def feed_tool_results(self, results: list[ToolResult]) -> None:
         pass

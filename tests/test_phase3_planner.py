@@ -10,7 +10,7 @@ from ultron.models import (
     PlanStepPriority,
     PlanStepStatus,
 )
-from ultron.planner import Planner, PlanExecutor, PlanValidationError
+from ultron.planner import PlanExecutor, Planner, PlanValidationError
 
 
 def test_create_plan_success():
@@ -29,7 +29,7 @@ def test_create_plan_empty_steps():
     planner = Planner()
     try:
         planner.create_plan([])
-        assert False, "Should raise PlanValidationError"
+        raise AssertionError("Should raise PlanValidationError")
     except PlanValidationError as e:
         assert "at least one step" in str(e)
 
@@ -39,7 +39,7 @@ def test_create_plan_exceeds_max():
     steps = [MultiStepPlanStep(tool_name=f"tool_{i}") for i in range(5)]
     try:
         planner.create_plan(steps)
-        assert False, "Should raise PlanValidationError"
+        raise AssertionError("Should raise PlanValidationError")
     except PlanValidationError as e:
         assert "maximum is 2" in str(e)
 
@@ -51,7 +51,7 @@ def test_dependency_validation():
     ]
     try:
         planner.create_plan(steps)
-        assert False, "Should raise PlanValidationError"
+        raise AssertionError("Should raise PlanValidationError")
     except PlanValidationError as e:
         assert "unknown step" in str(e)
 

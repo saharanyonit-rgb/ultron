@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+
 import pytest
 
 from ultron.core.brain import Brain
@@ -151,11 +153,12 @@ class _RecordingProvider:
 
 def _make_brain(memory):
     provider = _RecordingProvider(replies=["ok", "ok"])
+    import tempfile
+
     from ultron.actions import PermissionGate
     from ultron.actions.audit_log import AuditLog
     from ultron.core.agent import Agent
     from ultron.tools import ALL_TOOLS, ToolRegistry
-    import tempfile
 
     audit_dir = tempfile.mkdtemp()
     agent = Agent(
@@ -184,12 +187,12 @@ def test_brain_injects_recent_turns(tmp_path):
 def test_brain_recalls_earlier_session(tmp_path):
     """A fact stored 'yesterday' (in a prior file) is recalled today."""
     import json
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     path = tmp_path / "mem.jsonl"
     with path.open("w", encoding="utf-8") as fh:
         fh.write(json.dumps({
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.now(UTC).isoformat(),
             "role": "assistant",
             "content": "[preferences] I prefer coffee",
             "record_id": "abc123def456",

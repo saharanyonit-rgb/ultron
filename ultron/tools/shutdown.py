@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import logging
 import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 logger = logging.getLogger("ultron.tools.shutdown")

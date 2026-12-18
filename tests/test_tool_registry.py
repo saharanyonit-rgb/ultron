@@ -2,29 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 
 from ultron.actions import PermissionDecision, PermissionGate
 from ultron.actions.audit_log import AuditLog
 from ultron.core.agent import Agent
-from ultron.core.brain import Brain, ResponseStatus, UserRequest
+from ultron.core.brain import Brain, ResponseStatus
 from ultron.core.router import IntentRouter, RouteType
 from ultron.llm.base import LLMProvider, ProviderResult
-from ultron.memory import Memory
 from ultron.tools import (
     ALL_TOOLS,
-    InvalidParametersError,
-    InvalidToolError,
     Tool,
     ToolAlreadyExistsError,
     ToolExecutionResult,
     ToolExecutionStatus,
     ToolExecutor,
-    ToolNotFoundError,
     ToolRegistry,
-    ToolSpec,
 )
 
 
@@ -44,7 +39,7 @@ class DummyTool(Tool):
     def __init__(self, should_raise: bool = False) -> None:
         self.should_raise = should_raise
 
-    def run(self, val: str, count: int = 1, **kwargs: Any) -> Dict[str, Any]:
+    def run(self, val: str, count: int = 1, **kwargs: Any) -> dict[str, Any]:
         if self.should_raise:
             raise RuntimeError("Dummy tool internal crash")
         return {"result": val * count}

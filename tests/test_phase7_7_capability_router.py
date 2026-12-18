@@ -8,12 +8,10 @@ from __future__ import annotations
 import pytest
 
 from ultron.brains.capability_router import (
-    CapabilityBasedRouter,
     BrainCapabilityRegistry,
-    Intent,
+    CapabilityBasedRouter,
     Complexity,
-    RiskLevel,
-    RoutingDecision,
+    Intent,
 )
 
 

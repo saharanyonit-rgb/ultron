@@ -54,10 +54,24 @@ _REL_RE = re.compile(
     re.I,
 )
 _UNIT_SECONDS = {
-    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
-    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
-    "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
-    "d": 86400, "day": 86400, "days": 86400,
+    "s": 1,
+    "sec": 1,
+    "secs": 1,
+    "second": 1,
+    "seconds": 1,
+    "m": 60,
+    "min": 60,
+    "mins": 60,
+    "minute": 60,
+    "minutes": 60,
+    "h": 3600,
+    "hr": 3600,
+    "hrs": 3600,
+    "hour": 3600,
+    "hours": 3600,
+    "d": 86400,
+    "day": 86400,
+    "days": 86400,
 }
 
 
@@ -174,7 +188,9 @@ class TaskScheduler:
     rather than raised, because there is no caller to receive them.
     """
 
-    def __init__(self, path: Path | None = None, tick_seconds: float = DEFAULT_TICK_SECONDS) -> None:
+    def __init__(
+        self, path: Path | None = None, tick_seconds: float = DEFAULT_TICK_SECONDS
+    ) -> None:
         self._path = path
         self._tick = tick_seconds
         self._lock = threading.RLock()
@@ -334,9 +350,7 @@ class TaskScheduler:
             if self._thread is not None and self._thread.is_alive():
                 return
             self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._loop, name="ultron-scheduler", daemon=True
-            )
+            self._thread = threading.Thread(target=self._loop, name="ultron-scheduler", daemon=True)
             self._thread.start()
             logger.info("scheduler started (tick=%.1fs)", self._tick)
 
@@ -405,8 +419,14 @@ class TaskScheduler:
             tool_name = str(step.get("tool_name") or step.get("tool") or "")
             arguments = dict(step.get("arguments") or {})
             if not tool_name:
-                steps.append({"index": index, "tool_name": "", "status": "failed",
-                              "error": "step has no tool_name"})
+                steps.append(
+                    {
+                        "index": index,
+                        "tool_name": "",
+                        "status": "failed",
+                        "error": "step has no tool_name",
+                    }
+                )
                 break
             try:
                 result = executor.execute(tool_name, arguments)
@@ -426,8 +446,14 @@ class TaskScheduler:
                     break
             except Exception as exc:  # noqa: BLE001
                 logger.exception("automation %s step %d failed", automation.name, index)
-                steps.append({"index": index, "tool_name": tool_name, "status": "failed",
-                              "error": f"{type(exc).__name__}: {exc}"})
+                steps.append(
+                    {
+                        "index": index,
+                        "tool_name": tool_name,
+                        "status": "failed",
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                )
                 break
         return {
             "automation": automation.name,
@@ -659,8 +685,11 @@ class CreateAutomation(Tool):
     }
     output_schema = {
         "type": "object",
-        "properties": {"id": {"type": "string"}, "name": {"type": "string"},
-                       "steps": {"type": "integer"}},
+        "properties": {
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            "steps": {"type": "integer"},
+        },
     }
 
     def run(

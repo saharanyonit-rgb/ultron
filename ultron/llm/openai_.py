@@ -6,6 +6,8 @@ Uses the standard OpenAI Chat Completions API format.
 from __future__ import annotations
 
 import json
+import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -14,6 +16,10 @@ from ultron.llm.base import LLMProvider, ProviderResult, ToolCall, ToolResult
 
 if TYPE_CHECKING:
     from ultron.tools.base import ToolSpec
+
+logger = logging.getLogger("ultron.llm.openai")
+
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
 class OpenAIProvider(LLMProvider):
@@ -38,6 +44,10 @@ class OpenAIProvider(LLMProvider):
         self._system_prompt = system_prompt
         self._temperature = temperature
         self._base_url = base_url.rstrip("/")
+        self._max_retries = 4
+        self._timeout = 120.0
+        self._base_backoff = 1.0
+        self._max_backoff = 30.0
         self._client = httpx.Client(
             base_url=self._base_url,
             headers={
@@ -141,7 +151,7 @@ class OpenAIProvider(LLMProvider):
                     return min(float(retry_after), self._max_backoff)
                 except ValueError:
                     pass
-        return min(self._base_backoff * (2**attempt), self._max_backoff)
+        return float(min(self._base_backoff * (2**attempt), self._max_backoff))
 
     def feed_tool_results(self, results: list[ToolResult]) -> None:
         for result in results:

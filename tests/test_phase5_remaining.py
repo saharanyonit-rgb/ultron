@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import tempfile
-import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,24 +14,22 @@ from ultron.execution_control import (
     ExecutionState,
     RateLimitConfig,
 )
-from ultron.goal import Goal, GoalStatus, GoalComplexity
+from ultron.goal import Goal, GoalStatus
 from ultron.integration_validator import IntegrationValidator
 from ultron.llm.base import ProviderResult
 from ultron.memory_manager import EpisodeRecord, MemoryEntry, MemoryManager, MemoryType
 from ultron.models import ExecutionResult, ExecutionStatus, MultiStepPlan, MultiStepPlanStep
 from ultron.multi_goal import GoalPriority, GoalScheduleStatus, MultiGoalManager
 from ultron.network_security import (
-    BrowserSecurityGuard,
     BrowserSandboxPolicy,
+    BrowserSecurityGuard,
     NetworkPolicy,
     NetworkRequest,
     NetworkSecurityGuard,
 )
 from ultron.observability import MetricsCollector, SpanStatus, TraceCollector
 from ultron.replanning import DynamicReplanner, ReplanTrigger
-from ultron.resource_manager import BudgetConfig, ResourceManager, ResourceType
-from ultron.tool_selection import ToolSelector
-from ultron.uncertainty import ConfidenceLevel, UncertaintyHandler
+from ultron.resource_manager import BudgetConfig, ResourceManager
 
 
 def _mock_provider(text: str) -> MagicMock:

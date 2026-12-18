@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import subprocess
 from typing import Any
 
 from ultron.platform import is_windows
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 

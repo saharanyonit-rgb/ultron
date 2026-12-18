@@ -7,10 +7,9 @@ Backed by the MemoryService / SemanticMemory engine.
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.services import get_memory_service
 from ultron.tools.base import Tool
 

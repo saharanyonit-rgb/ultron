@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 from typing import Any
 
 import httpx
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 

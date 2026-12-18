@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ultron.tools import ALL_TOOLS, ToolRegistry
-from ultron.tools.ui_tool import GenerateUI, OUTPUT_DIR
+from ultron.tools.ui_tool import OUTPUT_DIR, GenerateUI
 
 
 @pytest.fixture()

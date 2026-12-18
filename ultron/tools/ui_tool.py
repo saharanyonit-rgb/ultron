@@ -8,12 +8,11 @@ in any browser to preview, use, or extend the design.
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import re
 from pathlib import Path
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 OUTPUT_DIR = Path.home() / ".ultron" / "generated_ui"

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import json
 import logging
 from pathlib import Path
 from typing import Any, cast
 
+from ultron.risk import RiskLevel
 from ultron.tools._termux import run_cmd
 from ultron.tools.base import Tool
 

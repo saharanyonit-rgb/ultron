@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock
 
 from ultron.goal import Goal, GoalComplexity, GoalStatus
 from ultron.llm.base import ProviderResult
 from ultron.llm_planner import LLMGoalPlanner
-from ultron.planner_v5 import GoalPlanner, PlanningError
-from ultron.task import TaskGraph
+from ultron.planner_v5 import PlanningError
 
 
 def _mock_provider(text: str) -> MagicMock:
@@ -190,7 +189,7 @@ class TestBlockedGoals:
 
         try:
             planner.plan(goal)
-            assert False, "Should have raised PlanningError"
+            raise AssertionError("Should have raised PlanningError")
         except PlanningError:
             pass
 
@@ -206,6 +205,6 @@ class TestBlockedGoals:
 
         try:
             planner.plan(goal)
-            assert False, "Should have raised PlanningError"
+            raise AssertionError("Should have raised PlanningError")
         except PlanningError:
             pass

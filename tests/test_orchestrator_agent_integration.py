@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from ultron.agents.llm_agent import LLMAgent
-from ultron.audit import AuditLogger
-from ultron.autonomous import AutonomousExecutor, AutonomousConfig
+from ultron.autonomous import AutonomousConfig, AutonomousExecutor
 from ultron.goal import Goal, GoalStatus
-from ultron.llm.base import LLMProvider, ProviderResult
+from ultron.llm.base import ProviderResult
 from ultron.models import ExecutionResult, ExecutionStatus
-from ultron.orchestrator import Orchestrator, OrchestratorConfig
-from ultron.policy import PolicyEngine
-from ultron.risk import RiskClassifier
+from ultron.orchestrator import Orchestrator
 from ultron.task import Task, TaskGraph
-from ultron.tools import ToolExecutor, ToolExecutionResult, ToolExecutionStatus
+from ultron.tools import ToolExecutionResult, ToolExecutionStatus
 
 
 def _mock_provider(text: str = "Done") -> MagicMock:

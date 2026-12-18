@@ -7,8 +7,6 @@ failure doesn't cascade.
 
 from __future__ import annotations
 
-import pytest
-
 from ultron.tools import ALL_TOOLS
 from ultron.tools.apps import CloseApp, OpenApp
 from ultron.tools.clipboard import GetClipboard, SetClipboard

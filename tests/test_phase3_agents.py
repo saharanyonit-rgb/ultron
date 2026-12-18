@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
-
-from ultron.agents import AgentCapability, AgentRegistry, AgentSpec, BaseAgent
-from ultron.agents.research import ResearchAgent
+from ultron.agents import AgentCapability, AgentRegistry, AgentSpec
 from ultron.agents.coding import CodingAgent
+from ultron.agents.research import ResearchAgent
 from ultron.agents.task import TaskAgent
-from ultron.llm.base import LLMProvider, ProviderResult, ToolCall, ToolResult
+from ultron.llm.base import LLMProvider, ProviderResult, ToolResult
 from ultron.tools import ALL_TOOLS
 
 
@@ -17,17 +15,17 @@ class FakeProvider(LLMProvider):
 
     name = "fake"
 
-    def __init__(self, script: List[ProviderResult]) -> None:
+    def __init__(self, script: list[ProviderResult]) -> None:
         self._script = list(script)
         self.calls = 0
 
-    def complete(self, text: Optional[str], tools) -> ProviderResult:
+    def complete(self, text: str | None, tools) -> ProviderResult:
         self.calls += 1
         if not self._script:
             return ProviderResult(text="(no more steps)")
         return self._script.pop(0)
 
-    def feed_tool_results(self, results: List[ToolResult]) -> None:
+    def feed_tool_results(self, results: list[ToolResult]) -> None:
         pass
 
 

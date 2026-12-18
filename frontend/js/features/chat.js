@@ -213,7 +213,7 @@ function wireEvents() {
     setCoreState('idle');
     resetPlan();
     toast.success('TASK COMPLETE', text.slice(0, 90));
-    if (isSessionActive()) speak(text);
+    speak(text);
   });
 
   on('sse:failed', (d) => {

@@ -11,12 +11,11 @@ WARNING: These tests make real API calls and may incur costs.
 
 from __future__ import annotations
 
-import json
 import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 
@@ -24,28 +23,25 @@ import pytest
 # OpenRouter provides access to many models with more generous limits
 os.environ["ULTRON_PROVIDER"] = "openrouter"
 
-from ultron.agents import AgentCapability
+from ultron.actions import PermissionGate
 from ultron.brains import (
+    BrainContext,
     BrainOrchestrator,
     BrainRouter,
     BrainType,
-    BrainContext,
-    PlanningBrain,
-    ResearchBrain,
     CodingBrain,
     ComputerBrain,
+    ResearchBrain,
     VerificationBrain,
 )
-from ultron.config import load_config, Config, BrainModelConfig
+from ultron.config import Config, load_config
 from ultron.llm import build_provider
-from ultron.llm.base import LLMProvider, ProviderResult
 from ultron.orchestrator import Orchestrator, OrchestratorConfig
-from ultron.tools import ToolRegistry, ToolExecutor, ALL_TOOLS
 from ultron.risk import RiskClassifier
-from ultron.actions import PermissionGate
+from ultron.tools import ALL_TOOLS, ToolExecutor, ToolRegistry
 
 
-def _load_env_dict() -> Dict[str, str]:
+def _load_env_dict() -> dict[str, str]:
     """Load .env file into a dictionary."""
     env_path = Path.cwd() / ".env"
     if not env_path.is_file():
@@ -89,19 +85,19 @@ class E2EResult:
     """Captures the result of an E2E test execution."""
     success: bool
     test_name: str
-    brain_selected: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
+    brain_selected: str | None = None
+    provider: str | None = None
+    model: str | None = None
     latency_seconds: float = 0.0
-    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
-    permission_events: List[Dict[str, Any]] = field(default_factory=list)
-    verification_result: Optional[Dict[str, Any]] = None
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    permission_events: list[dict[str, Any]] = field(default_factory=list)
+    verification_result: dict[str, Any] | None = None
     retries: int = 0
     final_status: str = ""
-    failure_reason: Optional[str] = None
-    response_text: Optional[str] = None
-    events: List[Dict[str, Any]] = field(default_factory=list)
-    error: Optional[str] = None
+    failure_reason: str | None = None
+    response_text: str | None = None
+    events: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
 
 
 class TestRealE2EProvider:
@@ -636,7 +632,7 @@ class TestRealProviderObservability:
 
         print(f"Primary provider: {config.provider}")
         print(f"Primary model: {config.model}")
-        print(f"Brain models:")
+        print("Brain models:")
         print(f"  - Planning: {config.brain.planning.provider}/{config.brain.planning.model}")
         print(f"  - Research: {config.brain.research.provider}/{config.brain.research.model}")
         print(f"  - Coding: {config.brain.coding.provider}/{config.brain.coding.model}")

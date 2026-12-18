@@ -6,11 +6,7 @@ using mocked Termux commands (no real Android device needed).
 
 from __future__ import annotations
 
-import json
-from unittest.mock import patch, MagicMock
-
-import pytest
-
+from unittest.mock import patch
 
 # ── Mock _termux module for all tests ──────────────────────────────
 

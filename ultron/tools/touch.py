@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import time
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools._termux import run_cmd
 from ultron.tools.base import Tool
 

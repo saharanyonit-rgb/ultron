@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from ultron.errors import (
     AuthenticationError,
     ConfigurationError,
@@ -12,9 +10,9 @@ from ultron.errors import (
     InvalidToolError,
     JarvisError,
     MalformedResponseError,
+    PermissionDeniedError,
     ProviderError,
     RateLimitError,
-    PermissionDeniedError,
     TimeoutError,
     ToolAlreadyExistsError,
     ToolError,

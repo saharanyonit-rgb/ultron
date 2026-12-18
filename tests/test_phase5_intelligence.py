@@ -13,13 +13,11 @@ from ultron.recovery import RecoveryAction
 from ultron.semantic_verification import (
     SemanticCheckResult,
     SemanticVerifier,
-    SemanticVerificationResult,
 )
-from ultron.uncertainty import ConfidenceLevel, UncertaintyEvent, UncertaintyHandler
+from ultron.uncertainty import ConfidenceLevel, UncertaintyHandler
 from ultron.verification_v5 import (
     VerificationCheck,
     VerificationCheckType,
-    VerificationEngine,
 )
 
 

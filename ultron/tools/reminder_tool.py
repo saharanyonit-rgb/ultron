@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.services import get_reminders_service
 from ultron.tools.base import Tool
 

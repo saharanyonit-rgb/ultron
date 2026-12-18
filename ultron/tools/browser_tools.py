@@ -10,13 +10,12 @@ several disconnected instances.
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import urllib.parse
 from typing import Any
 
 from ultron.browser import BrowserAction, BrowserPage, BrowserResult, BrowserTool
 from ultron.network_security import BrowserSecurityGuard, NetworkSecurityGuard
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 _shared_browser: BrowserTool | None = None

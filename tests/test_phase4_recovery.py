@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from ultron.execution_state import StepState, TaskState, TaskStatus
 from ultron.recovery import (
+    ErrorClass,
     RecoveryAction,
     RecoveryEngine,
-    ErrorClass,
 )
 
 

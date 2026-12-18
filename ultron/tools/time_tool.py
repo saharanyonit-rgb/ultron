@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 from datetime import datetime
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 

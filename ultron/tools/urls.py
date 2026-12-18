@@ -5,14 +5,13 @@ Uses NetworkSecurityGuard for consistent URL validation across the system.
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 import subprocess
 import sys
 from typing import Any
 
 from ultron.network_security import NetworkSecurityGuard
 from ultron.platform import is_windows
+from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 # Module-level guard for URL validation (shared across instances)

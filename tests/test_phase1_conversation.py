@@ -14,10 +14,6 @@ here, not at runtime.
 
 from __future__ import annotations
 
-from typing import List, Optional
-
-import pytest
-
 from ultron.actions import PermissionGate
 from ultron.actions.audit_log import AuditLog
 from ultron.core.agent import Agent
@@ -32,11 +28,11 @@ class RecordingProvider(LLMProvider):
 
     name = "recording"
 
-    def __init__(self, replies: Optional[List[str]] = None) -> None:
-        self.received: List[Optional[str]] = []
+    def __init__(self, replies: list[str] | None = None) -> None:
+        self.received: list[str | None] = []
         self._replies = list(replies) if replies else ["ack"]
 
-    def complete(self, text: Optional[str], tools) -> ProviderResult:
+    def complete(self, text: str | None, tools) -> ProviderResult:
         self.received.append(text)
         return ProviderResult(text=self._replies.pop(0) if self._replies else "ack", tool_calls=[])
 

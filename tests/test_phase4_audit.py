@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from ultron.audit import AuditEvent, AuditLogger, EventType, SENSITIVE_KEYS
+from ultron.audit import SENSITIVE_KEYS, AuditEvent, AuditLogger, EventType
 
 
 def test_audit_event_creation():

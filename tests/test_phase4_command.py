@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ultron.tools.command import CommandExecutor, CommandResult, CommandStatus
 from ultron.risk import RiskLevel
+from ultron.tools.command import CommandExecutor, CommandResult, CommandStatus
 
 
 def test_execute_simple_command():

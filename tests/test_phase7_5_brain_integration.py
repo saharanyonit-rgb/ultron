@@ -10,33 +10,28 @@ Tests the integration between:
 
 from __future__ import annotations
 
-import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
-from ultron.agents import AgentCapability
+import pytest
+
 from ultron.brains import (
+    BrainContext,
     BrainOrchestrator,
     BrainRouter,
     BrainType,
-    BrainContext,
-    PlanningBrain,
-    ResearchBrain,
     CodingBrain,
-    ComputerBrain,
+    ResearchBrain,
     VerificationBrain,
 )
 from ultron.config import (
+    BrainConfig,
     Config,
     LLMConfig,
-    BrainConfig,
-    BrainModelConfig,
 )
-from ultron.llm.base import LLMProvider, ProviderResult, ToolCall, ToolResult
+from ultron.llm.base import LLMProvider, ProviderResult, ToolCall
 from ultron.orchestrator import Orchestrator, OrchestratorConfig
-from ultron.tools import ToolRegistry, ToolExecutor
+from ultron.tools import ToolExecutor, ToolRegistry
 from ultron.tools.base import Tool, ToolSpec
-from ultron.risk import RiskClassifier
-from ultron.actions import PermissionGate
 
 
 class MockLLMProvider(LLMProvider):

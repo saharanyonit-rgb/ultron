@@ -12,36 +12,33 @@ Tests cover:
 from __future__ import annotations
 
 import json
+from unittest.mock import MagicMock
+
 import pytest
-from unittest.mock import MagicMock, patch
 
 from ultron.agents import AgentCapability
 from ultron.brains import (
+    BrainContext,
+    BrainOrchestrator,
     BrainProviderFactory,
     BrainRouter,
     BrainType,
-    BrainRouteDecision,
-    PlanningBrain,
-    ResearchBrain,
     CodingBrain,
     ComputerBrain,
-    VerificationBrain,
-    BrainOrchestrator,
-    BrainContext,
     ExecutionPlan,
     PlannedTask,
-    ResearchReport,
-    CodingResult,
-    ComputerResult,
+    PlanningBrain,
+    ResearchBrain,
+    VerificationBrain,
+    VerificationRecommendation,
     VerificationResult,
     VerificationStatus,
-    VerificationRecommendation,
 )
 from ultron.config import (
-    Config,
-    LLMConfig,
     BrainConfig,
     BrainModelConfig,
+    Config,
+    LLMConfig,
 )
 from ultron.llm.base import LLMProvider, ProviderResult
 

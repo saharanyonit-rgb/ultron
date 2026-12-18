@@ -59,12 +59,42 @@ def _phrase_re(phrase: str) -> re.Pattern[str]:
         _PHRASE_RE_CACHE[phrase] = compiled
     return compiled
 
+
 # Words too common to carry routing signal.
 _STOPWORDS = frozenset(
     {
-        "and", "are", "can", "for", "from", "get", "has", "into", "its", "not", "only",
-        "or", "our", "set", "than", "that", "the", "then", "this", "tool", "use", "used",
-        "using", "was", "were", "what", "when", "which", "will", "with", "you", "your",
+        "and",
+        "are",
+        "can",
+        "for",
+        "from",
+        "get",
+        "has",
+        "into",
+        "its",
+        "not",
+        "only",
+        "or",
+        "our",
+        "set",
+        "than",
+        "that",
+        "the",
+        "then",
+        "this",
+        "tool",
+        "use",
+        "used",
+        "using",
+        "was",
+        "were",
+        "what",
+        "when",
+        "which",
+        "will",
+        "with",
+        "you",
+        "your",
     }
 )
 
@@ -206,7 +236,9 @@ def _tokens_for(tool: Tool) -> frozenset[str]:
         if len(t) >= 3
     }
     tokens.update(
-        t for t in _TOKEN_RE.findall(tool.description.lower()) if len(t) >= 4 and t not in _STOPWORDS
+        t
+        for t in _TOKEN_RE.findall(tool.description.lower())
+        if len(t) >= 4 and t not in _STOPWORDS
     )
     return frozenset(tokens)
 

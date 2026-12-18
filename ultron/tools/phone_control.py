@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from ultron.risk import RiskLevel
-
 from typing import Any
 
+from ultron.risk import RiskLevel
 from ultron.tools._termux import run_am, run_cmd, run_termux
 from ultron.tools.base import Tool
 

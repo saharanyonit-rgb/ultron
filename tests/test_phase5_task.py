@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from ultron.task import Task, TaskGraph, TaskPriority, TaskStatus
 
 
@@ -103,7 +101,7 @@ class TestTaskGraph:
         graph.add_task(task)
         try:
             graph.add_task(Task(id="t1", description="test2"))
-            assert False, "Should have raised ValueError"
+            raise AssertionError("Should have raised ValueError")
         except ValueError:
             pass
 
@@ -123,7 +121,7 @@ class TestTaskGraph:
         graph.add_task(t1)
         try:
             graph.add_dependency("t1", "t1")
-            assert False, "Should have raised ValueError"
+            raise AssertionError("Should have raised ValueError")
         except ValueError:
             pass
 
