@@ -60,6 +60,8 @@ class BrainProviderFactory:
             return self._create_grok_provider(model, temperature, system_prompt)
         elif provider == "groq":
             return self._create_groq_provider(model, temperature, system_prompt)
+        elif provider == "ollama":
+            return self._create_ollama_provider(model, temperature, system_prompt)
         else:
             logger.warning("Unknown provider '%s', falling back to gemini", provider)
             return self._create_gemini_provider(model, temperature, system_prompt)
@@ -176,6 +178,22 @@ class BrainProviderFactory:
             system_prompt=system_prompt,
             temperature=temperature,
             base_url="https://api.groq.com/openai/v1",
+        )
+
+    def _create_ollama_provider(
+        self,
+        model: str,
+        temperature: float,
+        system_prompt: str | None,
+    ) -> LLMProvider:
+        """Local Ollama server; needs no API key."""
+        from ultron.llm.ollama import OllamaProvider
+
+        return OllamaProvider(
+            model=model,
+            system_prompt=system_prompt,
+            temperature=temperature,
+            base_url=self._llm_config.api_base_url or None,
         )
 
     def create_provider_with_fallback(

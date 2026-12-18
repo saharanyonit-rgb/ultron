@@ -138,6 +138,17 @@ def build_provider(config: Config) -> LLMProvider:
             base_url=base_url,
         )
 
+    if config.provider == "ollama":
+        from ultron.llm.ollama import OllamaProvider
+
+        # Local server: no API key. ULTRON_API_BASE_URL wins, then OLLAMA_HOST.
+        return OllamaProvider(
+            model=config.model,
+            system_prompt=config.system_prompt,
+            temperature=config.temperature,
+            base_url=config.api_base_url or None,
+        )
+
     if config.provider == "bedrock":
         from ultron.llm.bedrock import BedrockProvider
 

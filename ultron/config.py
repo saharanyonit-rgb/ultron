@@ -26,6 +26,7 @@ SUPPORTED_PROVIDERS = (
     "mistral",
     "perplexity",
     "bedrock",
+    "ollama",
 )
 
 # Provider-specific default models used when ULTRON_MODEL is not set.
@@ -42,6 +43,7 @@ _DEFAULT_MODELS: dict[str, str] = {
     "perplexity": "llama-3.1-sonar-large-128k-online",
     "bedrock": "anthropic.claude-3-5-sonnet-20241022-v2:0",
     "azure_openai": "gpt-4o",
+    "ollama": "llama3.1",
 }
 
 DEFAULT_SYSTEM_PROMPT = """You are Ultron, a JARVIS-style personal desktop assistant running locally on Windows.
@@ -221,6 +223,18 @@ class BrainModelConfig:
 
 
 @dataclass(frozen=True)
+class WakeWordConfig:
+    """Always-on wake-word listener settings."""
+
+    enabled: bool = False
+    phrase: str = "hi jarvis"
+    threshold: float = 0.5
+    cooldown: float = 2.0
+    device_index: int | None = None
+    autostart: bool = False
+
+
+@dataclass(frozen=True)
 class BrainConfig:
     planning: BrainModelConfig = field(default_factory=BrainModelConfig)
     research: BrainModelConfig = field(default_factory=BrainModelConfig)
@@ -240,6 +254,7 @@ class Config:
         security: SecurityConfig | None = None,
         execution: ExecutionConfig | None = None,
         brain: BrainConfig | None = None,
+        wake_word: WakeWordConfig | None = None,
         log_level: str = "INFO",
         debug_mode: bool = False,
         **kwargs: Any,
@@ -271,6 +286,11 @@ class Config:
         security_args = {k: v for k, v in kwargs.items() if k in security_keys}
         execution_args = {k: v for k, v in kwargs.items() if k in execution_keys}
         brain_args = {k: v for k, v in kwargs.items() if k in brain_keys}
+        wake_word_keys = set(WakeWordConfig.__dataclass_fields__.keys()) | {
+            "wake_word_enabled",
+            "wake_word",
+        }
+        wake_word_args = {k: v for k, v in kwargs.items() if k in wake_word_keys}
 
         self.llm = llm if llm is not None else LLMConfig(**llm_args)
         self.memory = memory if memory is not None else MemoryConfig(**memory_args)
@@ -285,6 +305,20 @@ class Config:
                 else brain_args.get("brain_config")
                 if "brain_config" in brain_args
                 else BrainConfig()
+            )
+        )
+        self.wake_word = (
+            wake_word
+            if wake_word is not None
+            else WakeWordConfig(
+                enabled=wake_word_args.get(
+                    "wake_word_enabled", wake_word_args.get("enabled", False)
+                ),
+                phrase=wake_word_args.get("wake_word", wake_word_args.get("phrase", "hi jarvis")),
+                threshold=wake_word_args.get("threshold", 0.5),
+                cooldown=wake_word_args.get("cooldown", 2.0),
+                device_index=wake_word_args.get("device_index"),
+                autostart=wake_word_args.get("autostart", False),
             )
         )
         self.log_level = log_level
@@ -470,6 +504,14 @@ class Config:
     @property
     def max_concurrent_tasks(self) -> int:
         return self.execution.max_concurrent_tasks
+
+    @property
+    def wake_word_enabled(self) -> bool:
+        return self.wake_word.enabled
+
+    @property
+    def wake_word_autostart(self) -> bool:
+        return self.wake_word.autostart
 
 
 def _as_int(name: str, value: str, default: int) -> int:
@@ -758,12 +800,25 @@ def load_config(
         ),
     )
 
+    wake_word_device = get("WAKE_WORD_DEVICE_INDEX", "").strip()
+    wake_word = WakeWordConfig(
+        enabled=get("WAKE_WORD_ENABLED", "false").strip().lower() in ("1", "true", "yes"),
+        phrase=get("WAKE_WORD", "hi jarvis").strip() or "hi jarvis",
+        threshold=_as_float("WAKE_WORD_THRESHOLD", get("WAKE_WORD_THRESHOLD", "0.5"), 0.5),
+        cooldown=_as_float("WAKE_WORD_COOLDOWN", get("WAKE_WORD_COOLDOWN", "2.0"), 2.0),
+        device_index=_as_int("WAKE_WORD_DEVICE_INDEX", wake_word_device, -1)
+        if wake_word_device
+        else None,
+        autostart=get("WAKE_WORD_AUTOSTART", "false").strip().lower() in ("1", "true", "yes"),
+    )
+
     return Config(
         llm=llm,
         memory=memory,
         security=security,
         execution=execution,
         brain=brain,
+        wake_word=wake_word,
         log_level="DEBUG" if debug else (get("LOG_LEVEL", "INFO").strip().upper() or "INFO"),
         debug_mode=debug,
     )
