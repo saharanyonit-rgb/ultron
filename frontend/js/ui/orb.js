@@ -11,7 +11,7 @@
  *                when WebGL is unavailable or motion is reduced, and
  *                one keypress or one toolbar button away.
  *
- * The scene and the hand tracker are still imported dynamically, so a
+ * The scene is still imported dynamically, so a
  * machine without a GPU never downloads ~800 KB of Three.js: the import
  * simply never happens, because the layout starts in "console".
  *
@@ -41,12 +41,6 @@ const STATE_LABEL = {
   offline: 'BACKEND OFFLINE',
 };
 
-const GESTURE_LABEL = {
-  starting: 'INITIALISING GESTURES…',
-  active: 'GESTURES ACTIVE',
-  idle: 'GESTURES OFF',
-};
-
 /** Layout modes. Kept as a set so a corrupt preference cannot invent one. */
 const MODE_ORB = 'orb';
 const MODE_CONSOLE = 'console';
@@ -54,13 +48,8 @@ const MODES = new Set([MODE_ORB, MODE_CONSOLE]);
 const PREF_KEY = 'jarvis.ui.mode';
 
 let scene = null;
-let tracker = null;
-let trackerApi = null;
 let booting = false;
-let gesturesWanted = false;
-let cameraProbe = null;
 let stateObserver = null;
-let releaseCameraWatch = null;
 let mode = MODE_ORB;
 
 /* ── Public API ──────────────────────────────────────────────────── */
@@ -108,7 +97,6 @@ function applyMode(next) {
     if (view) view.hidden = false;
     void mountOrb();
   } else {
-    stopGestures();
     disposeOrb();
     const view = $('#orb-view');
     if (view) view.hidden = true;
@@ -154,11 +142,7 @@ async function mountOrb() {
   try {
     // Deferred so the ~800 KB of Three.js is fetched only when it is
     // actually going to be shown.
-    const [{ createOrbScene }, trackerModule] = await Promise.all([
-      import('./orb-scene.js'),
-      import('./hand-tracker.js'),
-    ]);
-    trackerApi = trackerModule;
+    const { createOrbScene } = await import('./orb-scene.js');
 
     const result = createOrbScene(root);
     if (!result.ok) {
@@ -174,8 +158,6 @@ async function mountOrb() {
     bindControls();
     bindCoreState();
     bindLoad();
-    startCameraWatch();
-    void refreshGestureStatus();
 
     log.push('system', 'Orb backdrop online');
   } catch (err) {
@@ -210,10 +192,6 @@ export function disposeOrb() {
     stateObserver.disconnect();
     stateObserver = null;
   }
-  if (releaseCameraWatch) {
-    releaseCameraWatch();
-    releaseCameraWatch = null;
-  }
   if (scene) {
     scene.dispose();
     scene = null;
@@ -242,10 +220,6 @@ function onKeyDown(event) {
     case 'r':
     case 'R':
       scene.resetView();
-      break;
-    case 'g':
-    case 'G':
-      toggleGestures();
       break;
     case 'Escape':
       setMode(MODE_CONSOLE);
@@ -289,7 +263,7 @@ function bindLoad() {
   on('telemetry:metrics', () => scene?.setLoad(readLoad()));
 }
 
-/* ── Optional gestures ───────────────────────────────────────────── */
+/* ── Controls ────────────────────────────────────────────────────── */
 
 function bindControls() {
   const once = (id, fn) => {
@@ -299,132 +273,4 @@ function bindControls() {
   once('orb-zoom-in', () => scene?.zoomIn());
   once('orb-zoom-out', () => scene?.zoomOut());
   once('orb-reset', () => scene?.resetView());
-  once('orb-gestures', () => toggleGestures());
-}
-
-function startCameraWatch() {
-  if (!trackerApi || releaseCameraWatch) return;
-  // A webcam connected later is picked up without any UI change.
-  releaseCameraWatch = trackerApi.onCameraChange(() => {
-    if (gesturesWanted) void startGestures();
-    else void refreshGestureStatus();
-  });
-}
-
-async function refreshGestureStatus() {
-  if (!trackerApi) return;
-  cameraProbe = await trackerApi.probeCamera();
-  renderGestureStatus({
-    state: cameraProbe.available ? 'idle' : 'unavailable',
-    reason: cameraProbe.reason,
-    hands: 0,
-    mode: 'idle',
-  });
-}
-
-async function toggleGestures() {
-  if (gesturesWanted) {
-    stopGestures();
-    return;
-  }
-  gesturesWanted = true;
-  await startGestures();
-}
-
-async function startGestures() {
-  if (!trackerApi || !scene) return;
-  const video = $('#orb-camera-video');
-  const overlay = $('#orb-camera-overlay');
-  if (!video || !overlay) return;
-
-  if (!tracker) {
-    tracker = new trackerApi.HandTracker(video, overlay, {
-      onRotate: (dTheta, dPhi) => scene?.rotateBy(dTheta, dPhi),
-      onZoom: (factor) => scene?.zoomBy(factor),
-      onStatus: renderGestureStatus,
-    });
-  }
-
-  const button = $('#orb-gestures');
-  setText(button, GESTURE_LABEL.starting);
-  if (button) button.disabled = true;
-
-  const started = await tracker.start();
-
-  if (button) button.disabled = false;
-  if (!started) {
-    // Keep the operator's intent only when a camera is genuinely present, so a
-    // later hot-plug starts tracking by itself but a denied prompt is not
-    // retried behind their back.
-    gesturesWanted = cameraProbe?.available === true;
-  }
-}
-
-function stopGestures() {
-  gesturesWanted = false;
-  if (tracker) {
-    tracker.stop();
-    tracker = null;
-  }
-  setClass($('#orb-camera'), 'visible', false);
-  renderGestureStatus({ state: 'idle', reason: null, hands: 0, mode: 'idle' });
-}
-
-/**
- * Render gesture state as a small, non-blocking line of text.
- * A missing camera is a normal status, never an error dialog.
- */
-function renderGestureStatus(status) {
-  const node = $('#orb-gesture-status');
-  const button = $('#orb-gestures');
-  const panel = $('#orb-camera');
-  const camState = $('#orb-camera-state');
-
-  if (node) node.dataset.state = status.state;
-
-  switch (status.state) {
-    case 'active':
-      setText(
-        node,
-        status.hands > 0
-          ? `${status.hands} HAND${status.hands > 1 ? 'S' : ''} · ${trackerApi.MODE_LABEL[status.mode] || 'STANDBY'}`
-          : 'GESTURES ACTIVE · SHOW YOUR HANDS',
-      );
-      setText(camState, status.hands > 0 ? `${status.hands} HAND${status.hands > 1 ? 'S' : ''}` : 'SHOW HANDS');
-      setClass(panel, 'visible', true);
-      setText(button, 'GESTURES ON');
-      if (button) button.setAttribute('aria-pressed', 'true');
-      break;
-
-    case 'starting':
-      setText(node, GESTURE_LABEL.starting);
-      setText(button, GESTURE_LABEL.starting);
-      break;
-
-    case 'unavailable':
-    case 'denied':
-    case 'error':
-      setText(node, `GESTURES UNAVAILABLE — ${status.reason || 'CAMERA NOT FOUND'}`);
-      setText(button, 'GESTURES UNAVAILABLE');
-      setClass(panel, 'visible', false);
-      if (button) {
-        button.setAttribute('aria-pressed', 'false');
-        button.title = status.reason
-          ? `Hand gestures need a camera. ${status.reason}. Plug one in and this becomes available.`
-          : 'Hand gestures need a camera.';
-      }
-      log.push('info', `Hand gestures unavailable: ${status.reason || 'camera not found'}`);
-      break;
-
-    default:
-      setText(node, gesturesWanted
-        ? 'GESTURES OFF · NO CAMERA DETECTED'
-        : 'GESTURES OFF · PRESS G IF A CAMERA IS CONNECTED');
-      setText(button, 'GESTURES OFF');
-      if (button) {
-        button.setAttribute('aria-pressed', 'false');
-        button.title = 'Hand gestures are optional and need a camera.';
-      }
-      break;
-  }
 }

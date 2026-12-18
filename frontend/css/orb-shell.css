@@ -373,7 +373,7 @@ body[data-ui="orb"] .weather-icon {
    The orb carried its own title and state readout when it was a
    fullscreen takeover. Both are now duplicated by the topbar and the
    centre overlay, so they are dropped here to avoid saying the same
-   thing twice. The keyboard hints and the gesture controls are not
+   thing twice. The keyboard hints are not
    duplicated anywhere, so they stay — repositioned clear of the dock. */
 body[data-ui="orb"] .orb-hud-title,
 body[data-ui="orb"] .orb-hud-state {
@@ -410,15 +410,11 @@ body[data-ui="orb"] .orb-hud-controls {
    MOTION PREFERENCES
    ═══════════════════════════════════════════════════════════════
    orb.css already drops the grain and scanlines under reduced motion.
-   The camera preview's sepia filter and the panel glow are added here
-   for the same reason: they are decoration, not information. */
+   The panel glow is dropped here for the same reason: it is decoration,
+   not information. */
 @media (prefers-reduced-motion: reduce) {
   body[data-ui="orb"] .panel:hover {
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-  }
-
-  body[data-ui="orb"] .orb-camera-video {
-    filter: grayscale(1) brightness(0.75);
   }
 }
 

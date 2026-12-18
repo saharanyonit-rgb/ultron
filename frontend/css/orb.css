@@ -214,82 +214,6 @@
    updating it, so the classic console layout is exact the instant the
    operator switches back. */
 
-/* ── Gesture status ──────────────────────────────────────────────
-   A camera-less machine shows a quiet, persistent note here. It never blocks
-   the orb, never covers the controls and never raises an error dialog.
-   A missing camera is NOT an error, so it stays amber; only a real failure or
-   a denied permission prompt uses the upstream `.hud-error` red. */
-.orb-gesture-status {
-  font-size: 11px;
-  letter-spacing: 0.15em;
-  text-align: right;
-  color: rgba(255, 170, 48, 0.7);
-  text-shadow: 0 0 8px rgba(255, 170, 48, 0.4);
-  max-width: 46ch;
-}
-
-.orb-gesture-status[data-state="active"] {
-  color: #ffcc66;
-}
-
-.orb-gesture-status[data-state="unavailable"] {
-  color: rgba(255, 170, 48, 0.6);
-}
-
-.orb-gesture-status[data-state="denied"],
-.orb-gesture-status[data-state="error"] {
-  color: #ff5533;
-  text-shadow: 0 0 8px rgba(255, 60, 30, 0.7);
-}
-
-/* ── Camera preview ────────────────────────────────────────────── */
-.orb-camera {
-  position: relative;
-  width: 208px;
-  height: 156px;
-  display: none;
-  border: 1px solid rgba(255, 170, 48, 0.45);
-  border-radius: 4px;
-  overflow: hidden;
-  background: #0a0500;
-  box-shadow: 0 0 16px rgba(255, 140, 20, 0.15);
-}
-
-.orb-camera.visible {
-  display: block;
-}
-
-.orb-camera-video {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transform: scaleX(-1); /* mirror, so it behaves like a mirror */
-  filter: sepia(1) hue-rotate(-15deg) saturate(2.2) brightness(0.75) contrast(1.15);
-  opacity: 0.85;
-}
-
-.orb-camera-overlay {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.orb-camera-status {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  padding: 3px 6px;
-  font-size: 10px;
-  letter-spacing: 0.15em;
-  color: #ffcc66;
-  background: rgba(10, 5, 0, 0.65);
-  text-shadow: 0 0 6px rgba(255, 170, 48, 0.8);
-}
-
 /* ── WebGL / render fallback ─────────────────────────────────────
    The orb is the main screen, so a machine without WebGL is switched
    to the classic console layout by js/ui/orb.js rather than being
@@ -307,10 +231,5 @@
 @media (max-width: 600px) {
   .orb-hud-hint {
     display: none;
-  }
-
-  .orb-camera {
-    width: 132px;
-    height: 99px;
   }
 }

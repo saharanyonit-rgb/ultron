@@ -88,7 +88,7 @@
 <!-- ══════════ ORB BACKDROP ══════════
      The holographic orb is the main screen. It sits behind the whole
      console as a fixed backdrop, and the telemetry panels float over it
-     as glass. Three.js and the MediaPipe hand tracker are still fetched
+     as glass. Three.js is still fetched
      on demand by js/ui/orb.js, so a machine without a GPU never pays for
      them: the scene simply fails to mount and the layout falls back to
      body[data-ui="console"], the original flat dashboard. -->
@@ -110,25 +110,11 @@
       <span class="key">R</span> reset
     </div>
     <div>
-      <span class="key">+</span><span class="key">−</span> zoom&nbsp;&nbsp;
-      <span class="key">G</span> gestures (needs a camera)
+      <span class="key">+</span><span class="key">−</span> zoom
     </div>
   </div>
 
   <div class="orb-hud orb-hud-controls">
-    <div class="orb-camera" id="orb-camera">
-      <video class="orb-camera-video" id="orb-camera-video" muted playsinline></video>
-      <canvas class="orb-camera-overlay" id="orb-camera-overlay" width="208" height="156"></canvas>
-      <div class="orb-camera-status" id="orb-camera-state">SHOW HANDS</div>
-    </div>
-
-    <p class="orb-gesture-status" id="orb-gesture-status" data-state="idle" role="status" aria-live="polite">
-      GESTURES OFF · PRESS G IF A CAMERA IS CONNECTED
-    </p>
-
-    <div class="orb-hud-row">
-      <button type="button" class="orb-btn" id="orb-gestures" aria-pressed="false" aria-describedby="orb-gesture-status">GESTURES OFF</button>
-    </div>
     <div class="orb-hud-row">
       <button type="button" class="orb-btn" id="orb-zoom-in" aria-label="Zoom in">+</button>
       <button type="button" class="orb-btn" id="orb-zoom-out" aria-label="Zoom out">−</button>
