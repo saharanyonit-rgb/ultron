@@ -259,7 +259,14 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/voice/wake":
             self._handle_wake_word_state()
         elif path == "/api/vision/analyze":
-            self._handle_vision_analyze()
+            # Takes a screenshot and calls a paid vision model: POST only.
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Type", "application/json")
+            payload = b'{"error": "Use POST for /api/vision/analyze"}'
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
         elif path == "/api/calendar/events":
             self._handle_calendar_list()
         elif path.startswith("/api/calendar/events/"):
@@ -287,6 +294,22 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             # ── Static File Serving ─────────────────────────────
             self._serve_static(path)
 
+    def do_HEAD(self) -> None:
+        """Liveness probes: headers only, same auth rules as GET."""
+        if not self._guard():
+            return
+        path = unquote(urlparse(self.path).path).rstrip("/")
+        if path == "/api/health":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b'{"status": "ok"}')))
+            self.end_headers()
+            return
+        self.send_response(405)
+        self.send_header("Allow", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self) -> None:
         if not self._guard():
             return
@@ -295,6 +318,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/goals":
             self._handle_submit_goal()
+        elif path == "/api/vision/analyze":
+            self._handle_vision_analyze()
         elif path == "/api/control/pause":
             self._handle_pause()
         elif path == "/api/control/resume":

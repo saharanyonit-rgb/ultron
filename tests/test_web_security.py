@@ -200,3 +200,34 @@ class TestHelpers:
 
     def test_inject_token_meta_without_head(self):
         assert b'content="tok"' in web_security.inject_token_meta(b"<p>x</p>", "tok")
+
+
+class TestVisionRouteAndHead:
+    def test_vision_get_is_405_and_costs_nothing(self, server):
+        r = httpx.get(_url(server, "/api/vision/analyze"), headers=_bearer(), timeout=5)
+        assert r.status_code == 405
+        assert r.headers.get("Allow") == "POST"
+
+    def test_vision_post_is_routed(self, server, monkeypatch):
+        import ultron.tools.vision as vision
+
+        class _Fake:
+            def run(self, prompt, path=None):
+                return {"description": "fake", "prompt": prompt}
+
+        monkeypatch.setattr(vision, "VisionTool", _Fake)
+        r = httpx.post(
+            _url(server, "/api/vision/analyze"),
+            headers=_bearer(),
+            json={"prompt": "p"},
+            timeout=5,
+        )
+        assert r.status_code == 200 and r.json()["description"] == "fake"
+
+    def test_head_health_works_without_a_token(self, server):
+        r = httpx.head(_url(server, "/api/health"), timeout=5)
+        assert r.status_code == 200
+        assert r.content == b""
+
+    def test_head_elsewhere_needs_the_token(self, server):
+        assert httpx.head(_url(server, "/api/status"), timeout=5).status_code == 401

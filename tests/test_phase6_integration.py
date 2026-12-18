@@ -145,7 +145,7 @@ class TestBackendHealth:
 
         web_server = JarvisAPI(
             host='127.0.0.1',
-            port=8099,
+            port=0,
             orchestrator=orchestrator,
             brain=brain,
         )
@@ -153,10 +153,11 @@ class TestBackendHealth:
         thread = threading.Thread(target=web_server.serve_forever, daemon=True)
         thread.start()
         time.sleep(1)
+        port = web_server.server_address[1]
 
         try:
             import requests
-            r = requests.get('http://127.0.0.1:8099/api/status', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
+            r = requests.get(f'http://127.0.0.1:{port}/api/status', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
             assert r.status_code == 200
             data = r.json()
             assert 'status' in data
@@ -524,7 +525,7 @@ class TestPermissionAPI:
 
         web_server = JarvisAPI(
             host='127.0.0.1',
-            port=8097,
+            port=0,
             orchestrator=orchestrator,
             brain=None,
         )
@@ -535,13 +536,13 @@ class TestPermissionAPI:
 
         try:
             # Test GET /api/permissions - should return empty list
-            r = requests.get('http://127.0.0.1:8097/api/permissions', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
+            r = requests.get(f'http://127.0.0.1:{web_server.server_address[1]}/api/permissions', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
             assert r.status_code == 200
             data = r.json()
             assert 'pending' in data
 
             # Test POST /api/permissions/nonexistent/allow - should return 404
-            r = requests.post('http://127.0.0.1:8097/api/permissions/nonexistent-id/allow', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
+            r = requests.post(f'http://127.0.0.1:{web_server.server_address[1]}/api/permissions/nonexistent-id/allow', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
             assert r.status_code == 404
 
         finally:
