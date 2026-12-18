@@ -40,6 +40,9 @@ desktop = [
     "pywebview>=5.0.0",
     "pyinstaller>=6.0.0",
 ]
+voice = [
+    "openwakeword>=0.6.0",
+]
 [project.urls]
 Homepage = "https://github.com/saharanyonit-rgb/ultron"
 "Bug Tracker" = "https://github.com/saharanyonit-rgb/ultron/issues"

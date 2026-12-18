@@ -48,6 +48,41 @@ on('sse:voice_state', (data) => {
   }
 });
 
+/* ── Wake word ─────────────────────────────────────────────────────── */
+/* The backend runs the always-on openWakeWord listener and pushes a
+ * `wake_word_detected` SSE event when "hi jarvis" is heard. That event is the
+ * only thing that can start a turn without user input, so it funnels into the
+ * same `startListening()` path the mic button uses. */
+let wakeWordArmed = false;
+
+on('sse:wake_word_detected', async (data) => {
+  if (!data) return;
+  const state = getCoreState();
+  // Ignore a wake that lands mid-turn: the voice engine is busy and the
+  // backend already suppresses detections while it speaks or records.
+  if (state === 'speaking' || state === 'listening' || state === 'processing') return;
+  if (get().link === 'offline') return;
+
+  log.push('system', `Wake word heard: "${data.wake_word || 'hi jarvis'}"`);
+  if (!wakeWordArmed) {
+    wakeWordArmed = true;
+    setTimeout(() => {
+      wakeWordArmed = false;
+    }, 1000);
+    toast.info('JARVIS', 'Listening…');
+    await startListening();
+  }
+});
+
+on('sse:wake_word', (data) => {
+  if (!data || !data.state) return;
+  if (data.state === 'error') {
+    log.push('error', `Wake word unavailable: ${data.wake_word}`);
+  } else if (data.state === 'listening') {
+    log.push('system', `Wake word active — say "${data.wake_word}"`);
+  }
+});
+
 /* ── Public entry point (mic button) ──────────────────────────────── */
 export async function toggleVoice() {
   const state = getCoreState();

@@ -67,12 +67,19 @@ class SystemTray:
         on_show: Callable | None = None,
         on_exit: Callable | None = None,
         accent_color: str = "#3dffb0",
+        start_with_windows: bool = False,
+        on_toggle_autostart: Callable[[bool], None] | None = None,
+        autostart_supported: bool = True,
     ):
         self.on_open = on_open
         self.on_hide = on_hide
         self.on_show = on_show
         self.on_exit = on_exit
         self.accent_color = accent_color
+        self.on_toggle_autostart = on_toggle_autostart
+        self.autostart_supported = autostart_supported
+        self._start_with_windows = start_with_windows
+        self._autostart_item = None
         self._icon = None
         self._thread: threading.Thread | None = None
         self._running = False
@@ -88,14 +95,28 @@ class SystemTray:
             return False
 
         # Create menu
-        menu = pystray.Menu(
+        menu_items = [
             item("Open JARVIS", self._on_open, default=True),
             pystray.Menu.SEPARATOR,
             item("Show", self._on_show),
             item("Hide", self._on_hide),
-            pystray.Menu.SEPARATOR,
-            item("Exit", self._on_exit),
-        )
+        ]
+
+        # Startup toggle is only offered where a Startup folder actually exists,
+        # so the menu never advertises something that cannot work.
+        if self.autostart_supported and self.on_toggle_autostart is not None:
+            menu_items.append(pystray.Menu.SEPARATOR)
+            self._autostart_item = item(
+                "Start with Windows",
+                self._on_toggle_autostart,
+                checked=self._autostart_checked,
+            )
+            menu_items.append(self._autostart_item)
+
+        menu_items.append(pystray.Menu.SEPARATOR)
+        menu_items.append(item("Exit", self._on_exit))
+
+        menu = pystray.Menu(*menu_items)
 
         self._icon = pystray.Icon(
             "JARVIS",
@@ -174,3 +195,34 @@ class SystemTray:
     def _on_exit(self, icon=None, item=None) -> None:
         if self.on_exit:
             self.on_exit()
+
+    def _autostart_checked(self, item=None) -> bool:
+        """Current checkbox state for the 'Start with Windows' entry."""
+        return self._start_with_windows
+
+    def _on_toggle_autostart(self, icon=None, item=None) -> None:
+        """Flip the startup checkbox and hand the new intent to the app."""
+        desired = not self._start_with_windows
+        # Optimistically flip so the menu reacts immediately; the app calls
+        # update_autostart_state() with the outcome to correct us if the
+        # registration failed.
+        self.set_autostart_state(desired)
+        if self.on_toggle_autostart:
+            try:
+                self.on_toggle_autostart(desired)
+            except Exception as exc:
+                logger.error(f"Startup toggle failed: {exc}")
+
+    @property
+    def start_with_windows(self) -> bool:
+        """Whether the tray checkbox currently shows autostart as enabled."""
+        return self._start_with_windows
+
+    def set_autostart_state(self, enabled: bool) -> None:
+        """Sync the checkbox to the real registration state."""
+        self._start_with_windows = enabled
+        if self._autostart_item is not None:
+            try:
+                self._autostart_item.checked = enabled
+            except Exception:
+                logger.debug("Could not update startup menu item state")
