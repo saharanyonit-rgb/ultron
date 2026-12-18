@@ -27,7 +27,7 @@ htmlcov/
 .coverage
 coverage.xml
 # Runtime data
-data/
+/data/
 *.log
 logs/
 # Build outputs - distribute via GitHub Releases, never commit
@@ -52,3 +52,6 @@ ehthumbs.db
 $RECYCLE.BIN/
 # Node (if frontend tooling added)
 node_modules/
+
+# pytest scratch dirs
+.pytest_tmp/
