@@ -113,7 +113,7 @@ def test_tool_exception_is_caught(tmp_path):
 
 
 def test_max_iterations_guard(tmp_path):
-    forever = ProviderResult(text=None, tool_calls=[ToolCall(id="1", name="get_system_info", arguments={})])
+    ProviderResult(text=None, tool_calls=[ToolCall(id="1", name="get_system_info", arguments={})])
     script = [ProviderResult(text=None, tool_calls=[ToolCall(id=str(i), name="get_system_info", arguments={})]) for i in range(100)]
     provider, agent, audit = make_agent(tmp_path, script)
     result = agent.run("loop")

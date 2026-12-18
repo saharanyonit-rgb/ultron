@@ -187,7 +187,7 @@ class TestAgentManager:
             receiver="agent",
             task_id="t1",
         )
-        response = manager.send_message(msg)
+        manager.send_message(msg)
         assert len(manager.message_log) == 1
 
     def test_custom_handler(self):

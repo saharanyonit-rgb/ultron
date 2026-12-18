@@ -76,7 +76,7 @@ def test_open_app_unknown_name_errors_without_launching():
 
 def test_app_registry_known_names():
     for name in ("notepad", "calc", "explorer", "settings", "cmd"):
-        tool = OpenApp()
+        OpenApp()
         target, error = __import__("ultron.tools.apps", fromlist=["_resolve_app"])._resolve_app(name)
         assert error is None and target
 

@@ -41,7 +41,7 @@ def test_planner_pipeline_agent_tool_recovery_verification(tmp_path):
     """Test: Planner → Pipeline → Agent → Tool → Recovery → Verification"""
     # Setup
     fs = FilesystemTool(allowed_roots=[tmp_path])
-    recovery = RecoveryEngine(max_retries=2)
+    RecoveryEngine(max_retries=2)
     audit = AuditLogger()
 
     # Create task with steps
@@ -128,7 +128,7 @@ def test_execution_state_recovery_integration(tmp_path):
     assert decision.action.value == "retry"
 
     # Retry
-    result = recovery.execute_recovery(task, step, TimeoutError("timeout"))
+    recovery.execute_recovery(task, step, TimeoutError("timeout"))
     assert step.retry_count == 1
     assert step.status == "pending"
 

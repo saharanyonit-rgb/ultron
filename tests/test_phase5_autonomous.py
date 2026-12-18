@@ -125,7 +125,7 @@ class TestAutonomousExecution:
         executor = _make_executor(provider, [], tmp_path)
 
         task = Task(id="t1", description="Impossible task")
-        result = executor.execute_task(task)
+        executor.execute_task(task)
 
         record = executor.get_record("t1")
         assert record is not None
@@ -205,7 +205,7 @@ class TestAutonomousState:
         assert executor.state == AutonomousState.IDLE
 
         task = Task(id="t1", description="test")
-        result = executor.execute_task(task)
+        executor.execute_task(task)
 
         assert executor.state == AutonomousState.IDLE
 

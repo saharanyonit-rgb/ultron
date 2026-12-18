@@ -123,7 +123,7 @@ class TestVoiceEngineListen:
 
         fake_mic_ctx = MagicMock()
 
-        with patch("speech_recognition.Recognizer", return_value=FakeRecognizer()) as mock_rec, \
+        with patch("speech_recognition.Recognizer", return_value=FakeRecognizer()), \
              patch("speech_recognition.Microphone") as mock_mic:
             mock_mic.return_value.__enter__.return_value = fake_mic_ctx
             result = engine.listen(timeout=5)
@@ -162,7 +162,7 @@ class TestVoiceEngineListen:
             def recognize_sphinx(self, audio):
                 raise Exception("no sphinx")
 
-        with patch("speech_recognition.Recognizer", return_value=FakeRecognizer()) as mock_rec, \
+        with patch("speech_recognition.Recognizer", return_value=FakeRecognizer()), \
              patch("speech_recognition.Microphone") as mock_mic:
             mock_mic.return_value.__enter__.return_value = MagicMock()
             result = engine.listen(timeout=5)
@@ -189,9 +189,9 @@ class TestVoiceEngineSpeak:
     def test_speak_marks_error_on_failure(self):
         engine = _fresh_engine()
 
-        with patch.object(engine, "_speak_google_tts", return_value={"spoken": False, "error": "fail"}) as mock_google, \
-             patch.object(engine, "_speak_elevenlabs", return_value={"spoken": False, "error": "fail"}) as mock_el, \
-             patch.object(engine, "_init_tts", return_value=False) as mock_init, \
+        with patch.object(engine, "_speak_google_tts", return_value={"spoken": False, "error": "fail"}), \
+             patch.object(engine, "_speak_elevenlabs", return_value={"spoken": False, "error": "fail"}), \
+             patch.object(engine, "_init_tts", return_value=False), \
              patch.object(engine, "_speak_sapi", return_value={"spoken": True, "engine": "sapi"}) as mock_sapi:
             result = engine.speak("hello")
 
@@ -376,7 +376,7 @@ class TestVoiceSSEBroadcast:
         from ultron.tools.voice import get_voice_engine
 
         server = JarvisAPI(port=0)
-        q = server.subscribe_events()
+        server.subscribe_events()
         try:
             server._wire_voice_broadcast()
             callback = get_voice_engine()._on_state_change

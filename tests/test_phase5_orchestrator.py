@@ -61,7 +61,7 @@ class TestOrchestratorEndToEnd:
     def test_goal_state_tracking(self, tmp_path):
         """Test that orchestrator tracks state correctly."""
         orch = _make_orchestrator(tmp_path)
-        result = orch.execute_goal("read system info")
+        orch.execute_goal("read system info")
         assert orch.current_goal is not None
         assert orch.current_graph is not None
     def test_orchestrator_events(self, tmp_path):
@@ -75,7 +75,7 @@ class TestOrchestratorEndToEnd:
         """Test orchestrator state transitions."""
         orch = _make_orchestrator(tmp_path)
         assert orch.state == OrchestratorState.IDLE
-        result = orch.execute_goal("read system info")
+        orch.execute_goal("read system info")
         assert orch.state == OrchestratorState.COMPLETED
     def test_result_structure(self, tmp_path):
         """Test that the result has the expected structure."""
@@ -96,7 +96,7 @@ class TestOrchestratorEndToEnd:
     def test_persistence(self, tmp_path):
         """Test that execution state is persisted."""
         orch = _make_orchestrator(tmp_path)
-        result = orch.execute_goal("read system info")
+        orch.execute_goal("read system info")
         if orch._state_store:
             tasks = orch._state_store.list_tasks()
             assert len(tasks) > 0

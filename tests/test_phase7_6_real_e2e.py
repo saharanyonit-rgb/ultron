@@ -366,7 +366,7 @@ class TestRealPermissionEnforcement:
     def test_low_risk_tool_allowed(self):
         """Test that LOW risk tools execute without permission."""
         risk_classifier = RiskClassifier()
-        gate = PermissionGate()
+        PermissionGate()
 
         # get_system_info is LOW risk
         risk = risk_classifier.classify("get_system_info", {})

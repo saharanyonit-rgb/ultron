@@ -117,7 +117,7 @@ class TestOrchestratorAutonomousExecutor:
         """Orchestrator can be created with an AutonomousExecutor."""
         executor = _mock_executor()
         provider = _mock_provider()
-        tools = MagicMock()
+        MagicMock()
         autonomous = AutonomousExecutor(
             provider=provider,
             tools=[],
@@ -132,7 +132,7 @@ class TestOrchestratorAutonomousExecutor:
     def test_orchestrator_uses_autonomous_when_available(self):
         """When AutonomousExecutor is provided, tasks route through it."""
         executor = _mock_executor()
-        provider = _mock_provider()
+        _mock_provider()
 
         autonomous = MagicMock()
         autonomous.execute_task.return_value = ExecutionResult(
@@ -176,14 +176,14 @@ class TestOrchestratorAutonomousExecutor:
         )
         task.required_tools = ["read_file"]
 
-        result = orch._execute_task_tools(task)
+        orch._execute_task_tools(task)
         # Should use direct dispatch
         executor.execute.assert_called_once()
 
     def test_autonomous_receives_goal_context(self):
         """AutonomousExecutor receives goal context for task execution."""
         executor = _mock_executor()
-        provider = _mock_provider()
+        _mock_provider()
 
         autonomous = MagicMock()
         autonomous.execute_task.return_value = ExecutionResult(

@@ -276,7 +276,7 @@ class TestGoalExecution:
         from ultron.tools.execution import ToolExecutor
 
         config = load_config()
-        provider = build_provider(config)
+        build_provider(config)
         registry = ToolRegistry()
         tool_executor = ToolExecutor(registry)
         audit = AuditLogger()
@@ -462,7 +462,7 @@ class TestPermissionManager:
         from ultron.web_broadcaster import EventBroadcaster
 
         broadcaster = EventBroadcaster()
-        pm = PermissionManager(broadcaster=broadcaster)
+        PermissionManager(broadcaster=broadcaster)
 
         q = broadcaster.subscribe()
 
@@ -506,7 +506,7 @@ class TestPermissionAPI:
         from ultron.web import JarvisAPI
 
         config = load_config()
-        provider = build_provider(config)
+        build_provider(config)
         registry = ToolRegistry()
         tool_executor = ToolExecutor(registry)
         audit = AuditLogger()
