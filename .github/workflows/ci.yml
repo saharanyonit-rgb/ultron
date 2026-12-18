@@ -1,9 +1,14 @@
-﻿name: CI
+name: CI
 on:
   push:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }})
@@ -32,10 +37,33 @@ jobs:
       - run: pip install ruff
       - run: ruff check ultron/ desktop/ --output-format=github
       - run: ruff format --check ultron/ desktop/
+  typecheck:
+    name: Type check (mypy)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev,desktop]"
+      - run: python -m mypy ultron desktop
+  audit:
+    name: Dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    # Advisory until the first clean run is confirmed; remove continue-on-error to enforce.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      - run: pip-audit -r requirements.txt
   build:
     name: Build Executable
     runs-on: windows-latest
-    needs: test
+    needs: [test, lint, typecheck]
     if: github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
