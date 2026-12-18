@@ -9,6 +9,7 @@ import com.ultron.ai.data.model.ChatMessage
 import com.ultron.ai.data.model.ChatRole
 import com.ultron.ai.data.model.HistoryEntry
 import com.ultron.ai.data.model.ServerConfig
+import com.ultron.ai.data.remote.JarvisApiException
 import com.ultron.ai.data.model.ToolInfo
 import com.ultron.ai.core.voice.VoiceInput
 import java.util.UUID
@@ -41,6 +42,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val settings: StateFlow<AppSettings> = container.settingsStore.settings
     val history: StateFlow<List<HistoryEntry>> = container.historyRepository.entries
     val apiKeyConfigured: StateFlow<Boolean> = container.authManager.apiKey
+        .map { !it.isNullOrBlank() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val tokenConfigured: StateFlow<Boolean> = container.authManager.token
         .map { !it.isNullOrBlank() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
@@ -80,7 +85,18 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     fun testConnection(config: ServerConfig, onResult: (String) -> Unit) {
         viewModelScope.launch {
-            val probe = container.jarvisApi.probeStatus(config)
+            val probe = try {
+                container.jarvisApi.probeStatus(config)
+            } catch (e: JarvisApiException) {
+                onResult(
+                    if (e.code == 401 || e.code == 403) {
+                        "Rejected - set the server's API token below"
+                    } else {
+                        "Server error (HTTP ${e.code})"
+                    }
+                )
+                return@launch
+            }
             onResult(
                 if (probe?.isOnline == true) {
                     "OK - ${probe.serverType ?: "JARVIS"} ${probe.version.orEmpty().trim()}"
@@ -95,6 +111,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun saveApiKey(key: String) = container.authManager.saveApiKey(key)
 
     fun clearApiKey() = container.authManager.clearApiKey()
+
+    /** Bearer token the JARVIS backend prints at startup (or ULTRON_API_TOKEN). */
+    fun saveToken(token: String) = container.authManager.saveToken(token)
+
+    fun clearToken() = container.authManager.saveToken("")
 
     // ── Settings (module 14) ─────────────────────────────────────────
     fun updateSettings(transform: (AppSettings) -> AppSettings) {

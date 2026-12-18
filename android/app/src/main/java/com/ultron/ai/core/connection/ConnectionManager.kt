@@ -10,6 +10,8 @@ import com.ultron.ai.data.model.JarvisStatus
 import com.ultron.ai.data.model.PendingPermissionRequest
 import com.ultron.ai.data.model.stringOrNull
 import com.ultron.ai.data.remote.JarvisApi
+import com.ultron.ai.data.remote.JarvisApiException
+import com.ultron.ai.data.remote.JarvisNetworkException
 import com.ultron.ai.data.remote.SseClient
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -141,6 +143,16 @@ class ConnectionManager(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: JarvisApiException) {
+                if (e.code == 401 || e.code == 403) {
+                    // Retrying cannot fix a wrong token; stop and tell the user.
+                    Log.w(TAG, "Backend rejected credentials (HTTP ${e.code})")
+                    _state.value = ConnectionState.Error(AUTH_FAILED_MESSAGE)
+                    _coreState.value = CoreState.ERROR
+                    active.set(false)
+                } else {
+                    Log.w(TAG, "Connection loop error: ${e.message}", e)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Connection loop error: ${e.message}", e)
             } finally {
@@ -172,7 +184,11 @@ class ConnectionManager(
 
     private suspend fun probeStatus(): ProbeResult {
         val started = System.nanoTime()
-        val status = api.status()
+        val status = try {
+            api.statusStrict()
+        } catch (e: JarvisNetworkException) {
+            null
+        }
         val latencyMs = (System.nanoTime() - started) / 1_000_000
         if (status == null || !status.isOnline) {
             return ProbeResult(JarvisStatus("offline", null, null, null), latencyMs, "No status reply")
@@ -247,5 +263,7 @@ class ConnectionManager(
     companion object {
         private const val TAG = "ConnectionManager"
         private const val HEALTH_INTERVAL_MS = 10_000L
+        const val AUTH_FAILED_MESSAGE =
+            "Backend rejected the API token. Enter the server's token in Settings."
     }
 }

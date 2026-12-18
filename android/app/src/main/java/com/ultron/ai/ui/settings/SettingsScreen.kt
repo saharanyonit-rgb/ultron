@@ -67,6 +67,8 @@ fun SettingsScreen(vm: JarvisViewModel) {
     var address by remember { mutableStateOf(settings.serverAddress) }
     var port by remember { mutableStateOf(settings.serverPort.toString()) }
     var https by remember { mutableStateOf(settings.serverHttps) }
+    val tokenConfigured by vm.tokenConfigured.collectAsStateWithLifecycle()
+    var tokenInput by remember { mutableStateOf("") }
     var apiKeyInput by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var ttsEnabled by remember { mutableStateOf(settings.ttsEnabled) }
@@ -146,6 +148,36 @@ fun SettingsScreen(vm: JarvisViewModel) {
             }
 
             SettingsSection("AUTHENTICATION") {
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text(if (tokenConfigured) "Server API token (saved)" else "Server API token") },
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None
+                    else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (tokenInput.isNotBlank()) {
+                                vm.saveToken(tokenInput)
+                                tokenInput = ""
+                            }
+                        },
+                        enabled = tokenInput.isNotBlank()
+                    ) { Text("Save token") }
+                    if (tokenConfigured) {
+                        TextButton(onClick = { vm.clearToken() }) { Text("Clear") }
+                    }
+                }
+                Text(
+                    "Required by the JARVIS backend. Copy the token printed at startup " +
+                        "(or the ULTRON_API_TOKEN value) and reconnect. Stored encrypted via " +
+                        "Android Keystore and sent as Authorization: Bearer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
