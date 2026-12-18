@@ -60,6 +60,7 @@ class PendingPermission:
     reason: str
     arguments: dict[str, Any]
     decision: bool | None = None
+    remember: bool = False
     event: threading.Event = field(default_factory=threading.Event)
     created_at: float = field(default_factory=lambda: __import__("time").time())
 
@@ -76,10 +77,22 @@ class PermissionManager:
         self._lock = threading.Lock()
         self._broadcaster = broadcaster
         self._timeout_seconds = 300  # 5 minutes
+        # Tools the user approved "for this session". In memory only: they are
+        # forgotten when the server stops, and CRITICAL tools never qualify.
+        self._session_grants: set[str] = set()
 
     def set_broadcaster(self, broadcaster: Any) -> None:
         """Set the SSE broadcaster for emitting events."""
         self._broadcaster = broadcaster
+
+    def can_prompt(self) -> bool:
+        """True when a UI is connected that could answer a prompt.
+
+        Without a connected event stream a prompt would sit unseen until it
+        times out, so callers should deny immediately instead.
+        """
+        counter = getattr(self._broadcaster, "subscriber_count", None)
+        return bool(callable(counter) and counter() > 0)
 
     def request_permission(
         self,
@@ -100,6 +113,12 @@ class PermissionManager:
         Returns:
             True if user allowed, False if denied or timeout
         """
+        with self._lock:
+            remembered = tool_name in self._session_grants
+        if remembered and risk_level != RiskLevel.CRITICAL:
+            logger.info("Permission auto-granted for session: tool=%s", tool_name)
+            return True
+
         permission_id = str(uuid.uuid4())[:12]
         redacted_args = redact_sensitive(arguments)
 
@@ -132,6 +151,7 @@ class PermissionManager:
                     "reason": pending.reason,
                     "arguments": redacted_args,
                     "created_at": pending.created_at,
+                    "can_remember": risk_level != RiskLevel.CRITICAL,
                 },
             )
 
@@ -165,7 +185,27 @@ class PermissionManager:
             return True
         return self.request_permission(tool_name, rl, arguments or {})
 
-    def decide(self, permission_id: str, allowed: bool) -> bool:
+    def is_granted(self, tool_name: str, risk_level: RiskLevel) -> bool:
+        """True if this tool was approved for the session (CRITICAL never is)."""
+        if risk_level == RiskLevel.CRITICAL:
+            return False
+        with self._lock:
+            return tool_name in self._session_grants
+
+    def granted_tools(self) -> list[str]:
+        """Tools currently approved for the rest of this session."""
+        with self._lock:
+            return sorted(self._session_grants)
+
+    def revoke_all(self) -> int:
+        """Forget every session approval. Returns how many were revoked."""
+        with self._lock:
+            count = len(self._session_grants)
+            self._session_grants.clear()
+        logger.info("Session permission grants revoked (%d)", count)
+        return count
+
+    def decide(self, permission_id: str, allowed: bool, remember: bool = False) -> bool:
         """Submit a permission decision.
 
         Called by the web API when user clicks ALLOW or DENY.
@@ -173,6 +213,8 @@ class PermissionManager:
         Args:
             permission_id: The ID of the pending permission request
             allowed: True for ALLOW, False for DENY
+            remember: with ALLOW, also approve this tool for the rest of the session
+                (ignored for CRITICAL tools, which always ask)
 
         Returns:
             True if decision was accepted, False if permission not found
@@ -185,6 +227,10 @@ class PermissionManager:
             return False
 
         pending.decision = allowed
+        if allowed and remember and pending.risk_level != RiskLevel.CRITICAL:
+            pending.remember = True
+            with self._lock:
+                self._session_grants.add(pending.tool_name)
         pending.event.set()
 
         # Emit decision event
@@ -196,6 +242,7 @@ class PermissionManager:
                     "tool": pending.tool_name,
                     "allowed": allowed,
                     "decision": "allowed" if allowed else "denied",
+                    "remembered": pending.remember,
                 },
             )
 

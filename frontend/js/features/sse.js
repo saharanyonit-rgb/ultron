@@ -10,6 +10,7 @@ import { emit } from '../lib/bus.js';
 import { setLink, setStreaming } from '../core/store.js';
 import * as log from '../core/activity-log.js';
 import * as toast from '../core/toast.js';
+import { apiToken } from '../lib/api.js';
 
 const STREAM_EVENTS = [
   'goal_created', 'planning', 'plan_created', 'task_started', 'agent_selected',
@@ -17,6 +18,7 @@ const STREAM_EVENTS = [
   'retrying', 'recovering', 'replaning', 'completed', 'failed', 'error',
   'execution_paused', 'execution_resumed', 'execution_stopped',
   'permission_required', 'permission_decided', 'voice_state', 'shutting_down',
+  'wake_word', 'wake_word_detected',
   'brain_routing', 'agent.selected', 'agent.started', 'agent.progress',
   'agent.completed', 'agent.failed', 'verification.started',
   'verification.completed', 'replan.started', 'replan.completed', 'brain_error',
@@ -33,7 +35,7 @@ export function initSSE() {
   log.push('system', 'Opening event stream to backend');
 
   try {
-    source = new EventSource('/api/events');
+    source = new EventSource(`/api/events?token=${encodeURIComponent(apiToken())}`);
   } catch (err) {
     setLink('offline');
     log.push('error', `Event stream unavailable: ${err.message}`);

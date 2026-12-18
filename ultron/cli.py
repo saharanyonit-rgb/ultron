@@ -12,7 +12,12 @@ import time
 from pathlib import Path
 
 from ultron.actions import PermissionGate
-from ultron.actions.permissions import CLIPermissionGate, SecurePermissionGate
+from ultron.actions.permissions import (
+    CLIPermissionGate,
+    SecurePermissionGate,
+    WebConfirmGate,
+    web_confirmations_enabled,
+)
 from ultron.audit import AuditLogger
 from ultron.config import ConfigError, load_config
 from ultron.core.agent import Agent
@@ -196,6 +201,13 @@ class Cli:
 
     def _print_permissions(self) -> None:
         gate = self._brain.agent._gate
+        if isinstance(gate, WebConfirmGate):
+            print(
+                f"Permission mode: CONFIRM (mutating tools at risk '{gate.min_risk.value}' or "
+                "above ask in the dashboard, or here if no dashboard is open)"
+            )
+            print("Set ULTRON_WEB_CONFIRMATIONS=false to disable; ULTRON_CONFIRM_MIN_RISK to tune.")
+            return
         if isinstance(gate, SecurePermissionGate):
             print("Permission mode: SECURE (mutating tools require confirmation)")
         else:
@@ -343,8 +355,11 @@ def main(argv: list[str] | None = None) -> int:
 
     agent_audit = AuditLog(config.audit_log_path)
 
-    if config.require_permission:
-        gate: PermissionGate = CLIPermissionGate()
+    if args.web and web_confirmations_enabled():
+        # The dashboard answers the prompts; stdin would block the server thread.
+        gate: PermissionGate = WebConfirmGate(fallback_confirm=CLIPermissionGate._cli_confirm)
+    elif config.require_permission:
+        gate = CLIPermissionGate()
     else:
         gate = PermissionGate()
 
@@ -454,6 +469,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.lan:
             import socket as _socket
 
+            print(
+                "LAN mode: every /api request needs this token "
+                "(Authorization: Bearer <token>). Set ULTRON_API_TOKEN to keep it "
+                f"stable across restarts.\n  API token: {web_server.auth_token}"
+            )
+
             lan_ips = []
             try:
                 for info in _socket.getaddrinfo(_socket.gethostname(), None, _socket.AF_INET):
@@ -486,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 import httpx
 
-                resp = httpx.get(f"http://{args.host}:{args.port}/api/status", timeout=2)
+                resp = httpx.get(f"http://{args.host}:{args.port}/api/health", timeout=2)
                 if resp.status_code == 200:
                     ready = True
                     break

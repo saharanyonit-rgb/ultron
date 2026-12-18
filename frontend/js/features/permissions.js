@@ -13,6 +13,9 @@ import { flagModule, clearModuleFlag } from '../ui/dock.js';
 
 let activeRequest = null;
 let node = null;
+// Requests that arrive while a prompt is open wait here. Dropping them would
+// leave the backend blocked on an answer nobody can give.
+const queued = [];
 
 function build(request) {
   const scrim = el('div', { class: 'perm-scrim', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'perm-head' });
@@ -34,19 +37,29 @@ function build(request) {
 
   const allow = el('button', { type: 'button', class: 'btn-mini primary', text: 'Allow' });
   const deny = el('button', { type: 'button', class: 'btn-mini', text: 'Deny' });
-  const actions = el('div', { class: 'perm-actions' }, [deny, allow]);
+  // Offered only when the backend says the tool may be remembered (never CRITICAL).
+  const session = request.can_remember
+    ? el('button', {
+        type: 'button',
+        class: 'btn-mini',
+        title: `Stop asking about ${request.tool} until JARVIS restarts`,
+        text: 'Allow for this session',
+      })
+    : null;
+  const actions = el('div', { class: 'perm-actions' }, [deny, ...(session ? [session] : []), allow]);
   card.append(actions);
   scrim.append(card);
 
   let decided = false;
-  const decide = async (approved) => {
+  const decide = async (approved, remember = false) => {
     if (decided) return;
     decided = true;
     allow.disabled = true;
     deny.disabled = true;
+    if (session) session.disabled = true;
     try {
       const result = approved
-        ? await api.allowPermission(request.permission_id)
+        ? await api.allowPermission(request.permission_id, remember)
         : await api.denyPermission(request.permission_id);
       if (!result?.accepted) throw new Error(result?.error || 'Request expired or unknown');
       log.push(approved ? 'success' : 'info',
@@ -64,6 +77,7 @@ function build(request) {
   };
 
   allow.addEventListener('click', () => decide(true));
+  if (session) session.addEventListener('click', () => decide(true, true));
   deny.addEventListener('click', () => decide(false));
   document.addEventListener('keydown', function onKey(e) {
     if (e.key === 'Escape') {
@@ -81,11 +95,20 @@ function close() {
   node = null;
   activeRequest = null;
   clearModuleFlag('armor');
+  const next = queued.shift();
+  if (next) showPermissionPrompt(next);
 }
 
 export function showPermissionPrompt(request) {
   if (!request || !request.permission_id) return;
-  if (activeRequest) return; // never stack prompts
+  if (activeRequest) {
+    // One dialog at a time; keep the rest in order.
+    if (!queued.some((q) => q.permission_id === request.permission_id)
+        && activeRequest.permission_id !== request.permission_id) {
+      queued.push(request);
+    }
+    return;
+  }
   activeRequest = request;
   node = build(request);
   document.body.append(node);
@@ -98,10 +121,16 @@ export function showPermissionPrompt(request) {
 export function initPermissions() {
   on('sse:permission_required', showPermissionPrompt);
   on('sse:permission_decided', (d) => {
-    if (activeRequest && d && d.permission_id === activeRequest.permission_id) close();
+    if (!d) return;
+    const at = queued.findIndex((q) => q.permission_id === d.permission_id);
+    if (at !== -1) queued.splice(at, 1); // answered elsewhere (e.g. the phone)
+    if (activeRequest && d.permission_id === activeRequest.permission_id) close();
   });
   on('link', (link) => {
-    if (link === 'offline' && node) close();
+    if (link === 'offline') {
+      queued.length = 0;
+      if (node) close();
+    }
   });
   on('teardown', close);
 }

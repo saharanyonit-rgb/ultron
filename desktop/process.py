@@ -251,7 +251,7 @@ class BackendProcess:
             # HTTP health check
             try:
                 conn = http.client.HTTPConnection(self.host, self.port, timeout=5)
-                conn.request("GET", "/api/status")
+                conn.request("GET", "/api/health")
                 response = conn.getresponse()
                 conn.close()
 

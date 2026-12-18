@@ -23,9 +23,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import unquote, urlparse
 
+from ultron import web_security
 from ultron.permission_manager import PermissionManager, WebPermissionEngine
 from ultron.status import StatusUpdate
 from ultron.web_broadcaster import EventBroadcaster
@@ -66,6 +67,14 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
         self.socket.listen(self.request_queue_size)
         super().server_activate()
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
 
 class JarvisRequestHandler(BaseHTTPRequestHandler):
     """HTTP request handler for the JARVIS API and frontend."""
@@ -86,7 +95,6 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", API_CACHE_CONTROL)
         self.end_headers()
         try:
@@ -98,6 +106,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
     def _send_error(self, status: int, message: str) -> None:
         self._send_json({"error": message}, status)
 
+    def _send_internal_error(self) -> None:
+        """500 without leaking exception text; the detail goes to the server log."""
+        logger.exception("Unhandled error in API handler for %s", self.path.split("?")[0])
+        self._send_json({"error": "Internal server error"}, 500)
+
     def _send_file(self, file_path: Path, status: int = 200) -> None:
         """Serve a static file with caching and compression."""
         if not file_path.is_file():
@@ -106,9 +119,13 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
         mime_type = MIME_TYPES.get(file_path.suffix.lower(), "application/octet-stream")
         body = file_path.read_bytes()
+        if file_path.suffix.lower() in (".html", ".htm"):
+            # Same-origin UI bootstrap. Safe because the Host/Origin guard stops a
+            # foreign page from loading this document with credentials it can read.
+            body = web_security.inject_token_meta(body, getattr(self.server, "auth_token", ""))
 
         # Generate ETag for caching
-        etag = hashlib.md5(body).hexdigest()
+        etag = hashlib.sha256(body).hexdigest()[:32]
 
         # Check If-None-Match header
         client_etag = self.headers.get("If-None-Match", "")
@@ -140,22 +157,67 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         if use_gzip:
             self.send_header("Content-Encoding", "gzip")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # The client navigated away mid-download (an ETag revalidation race or
+            # a closed tab). http.server would log a traceback for a normal event.
+            logger.debug("Client disconnected while sending a static file")
 
     def _read_body(self) -> dict[str, Any] | None:
-        length = int(self.headers.get("Content-Length", 0))
-        if length == 0:
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            # A malformed Content-Length must not raise out of the handler: the
+            # socket would close with no response at all.
+            length = 0
+        if length <= 0:
             return None
         raw = self.rfile.read(length)
         try:
-            # Handlers treat every request body as a JSON object.
-            return cast("dict[str, Any]", json.loads(raw))
-        except json.JSONDecodeError:
+            parsed = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return None
+        # Handlers treat every request body as a JSON object. Valid JSON of the
+        # wrong shape (a list, a bare string, `null`) must be rejected here so
+        # no handler ever calls `.get()` on it.
+        return parsed if isinstance(parsed, dict) else None
 
-    def do_GET(self) -> None:
+    def _guard(self, require_token: bool = True) -> bool:
+        """Apply Host / Origin / token checks. Sends the error and returns False on failure."""
         parsed = urlparse(self.path)
         path = unquote(parsed.path).rstrip("/")
+        host = self.headers.get("Host")
+        extra: frozenset[str] = getattr(self.server, "allowed_hosts", frozenset())
+        if not web_security.host_allowed(host, extra):
+            logger.warning("Rejected request with untrusted Host header")
+            self._send_error(403, "Forbidden host")
+            return False
+        if not web_security.origin_allowed(self.headers.get("Origin"), host):
+            logger.warning("Rejected cross-origin request to %s", path)
+            self._send_error(403, "Cross-origin requests are not allowed")
+            return False
+        if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site":
+            self._send_error(403, "Cross-site requests are not allowed")
+            return False
+        needs_token = (
+            require_token and path.startswith("/api") and path not in web_security.PUBLIC_API_PATHS
+        )
+        if needs_token:
+            presented = web_security.extract_token(self.headers, path, parsed.query)
+            if not web_security.token_valid(presented, getattr(self.server, "auth_token", "")):
+                self._send_error(401, "Missing or invalid API token")
+                return False
+        return True
+
+    def do_GET(self) -> None:
+        if not self._guard():
+            return
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path).rstrip("/")
+        if path == "/api/health":
+            self._send_json({"status": "ok"})
+            return
 
         # ── API Routes ──────────────────────────────────────────
         if path == "/api/status":
@@ -194,6 +256,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._handle_orchestrator_state()
         elif path == "/api/voice":
             self._handle_voice_state()
+        elif path == "/api/voice/wake":
+            self._handle_wake_word_state()
         elif path == "/api/vision/analyze":
             self._handle_vision_analyze()
         elif path == "/api/calendar/events":
@@ -224,6 +288,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._serve_static(path)
 
     def do_POST(self) -> None:
+        if not self._guard():
+            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
 
@@ -241,6 +307,10 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._handle_voice_listen()
         elif path == "/api/voice/interrupt":
             self._handle_voice_interrupt()
+        elif path == "/api/voice/wake/start":
+            self._handle_wake_word_start()
+        elif path == "/api/voice/wake/stop":
+            self._handle_wake_word_stop()
         elif path == "/api/execute":
             self._handle_execute_command()
         elif path == "/api/calendar/events":
@@ -259,6 +329,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         """Update a persisted resource from the dashboard."""
+        if not self._guard():
+            return
         path = urlparse(self.path).path.rstrip("/")
         if path.startswith("/api/notes/"):
             self._handle_notes_update(path.split("/")[-1])
@@ -268,6 +340,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_error(404, "Not found")
 
     def do_DELETE(self) -> None:
+        if not self._guard():
+            return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
 
@@ -284,11 +358,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             self._send_error(404, "Not found")
 
     def do_OPTIONS(self) -> None:
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Cache-Control")
-        self.send_header("Access-Control-Max-Age", "86400")
+        # No CORS grant: the UI is same-origin, so a preflight is never needed.
+        # Anything that still sends one is a cross-origin caller; refuse it.
+        if not self._guard(require_token=False):
+            return
+        self.send_response(204)
         # HTTP/1.1 forbids a bodyless 200: without this the client waits for
         # bytes that never arrive and desynchronises the reused connection.
         self.send_header("Content-Length", "0")
@@ -356,7 +430,6 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
 
         if hasattr(self.server, "subscribe_events") and callable(self.server.subscribe_events):
@@ -665,7 +738,7 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         from ultron.services import get_calendar_service
 
         body = self._read_body()
-        if body is None:
+        if not isinstance(body, dict):
             self._send_error(400, "A JSON request body is required")
             return
         allowed = (
@@ -804,8 +877,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             engine = get_voice_engine()
             result = engine.speak(body["text"])
             self._send_json(result)
-        except Exception as e:
-            self._send_json({"error": str(e)}, 500)
+        except Exception:
+            self._send_internal_error()
 
     def _handle_voice_listen(self) -> None:
         try:
@@ -822,8 +895,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     timeout = 10
             result = engine.listen(timeout=timeout)
             self._send_json(result)
-        except Exception as e:
-            self._send_json({"error": str(e)}, 500)
+        except Exception:
+            self._send_internal_error()
 
     def _handle_voice_interrupt(self) -> None:
         """Stop any in-progress TTS/STT and return the engine to idle."""
@@ -834,11 +907,53 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
             engine = get_voice_engine()
             engine.interrupt()
             self._send_json({"interrupted": True, "state": engine.state.value})
-        except Exception as e:
-            self._send_json({"error": str(e)}, 500)
+        except Exception:
+            self._send_internal_error()
+
+    def _handle_wake_word_state(self) -> None:
+        """Report the always-on wake-word listener state."""
+        try:
+            from ultron.tools.wake_word import get_wake_word_engine
+
+            self._send_json(get_wake_word_engine().status())
+        except Exception:
+            self._send_internal_error()
+
+    def _handle_wake_word_start(self) -> None:
+        """Start always-on wake-word listening."""
+        try:
+            self.server._wire_wake_word_broadcast()
+            from ultron.tools.wake_word import get_wake_word_engine
+
+            engine = get_wake_word_engine()
+            started = engine.start()
+            result = engine.status()
+            if not started:
+                result["error"] = engine.last_error or "Could not start the wake-word listener"
+                self._send_json(result, 500)
+                return
+            self._send_json(result)
+        except Exception:
+            self._send_internal_error()
+
+    def _handle_wake_word_stop(self) -> None:
+        """Stop always-on wake-word listening."""
+        try:
+            from ultron.tools.wake_word import get_wake_word_engine
+
+            engine = get_wake_word_engine()
+            engine.stop()
+            self._send_json(engine.status())
+        except Exception:
+            self._send_internal_error()
 
     def _handle_vision_analyze(self) -> None:
         body = self._read_body() or {}
+        # `_read_body` already rejects non-object JSON, but this handler also
+        # runs with no body at all, so keep the guard explicit.
+        if not isinstance(body, dict):
+            self._send_error(400, "Request body must be a JSON object")
+            return
         prompt = body.get("prompt", "Describe what you see on the screen in detail.")
         path = body.get("path")
         try:
@@ -850,8 +965,8 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(result, 400)
             else:
                 self._send_json(result)
-        except Exception as e:
-            self._send_json({"error": str(e)}, 500)
+        except Exception:
+            self._send_internal_error()
 
     # ── Permissions ───────────────────────────────────────────────
 
@@ -861,8 +976,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         Routes:
             GET  /api/permissions              - List all pending permissions
             GET  /api/permissions/<id>        - Get specific pending permission
-            POST /api/permissions/<id>/allow  - Allow a permission
+            POST /api/permissions/<id>/allow  - Allow a permission; body
+                                                {"remember": true} approves the tool
+                                                for this session (never for CRITICAL)
             POST /api/permissions/<id>/deny   - Deny a permission
+            POST /api/permissions/revoke-all  - Forget all session approvals
         """
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
@@ -883,9 +1001,18 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(pending)
             else:
                 # List all pending
-                self._send_json({"pending": self.server._permission_manager.list_pending()})
+                manager = self.server._permission_manager
+                self._send_json(
+                    {
+                        "pending": manager.list_pending(),
+                        "granted_for_session": manager.granted_tools(),
+                    }
+                )
         elif self.command == "POST":
-            if permission_id:
+            if permission_id == "revoke-all":
+                revoked = self.server._permission_manager.revoke_all()
+                self._send_json({"revoked": revoked})
+            elif permission_id:
                 # Parse action from path
                 if path.endswith("/allow"):
                     allowed = True
@@ -895,7 +1022,11 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                     self._send_error(400, "Invalid permission action. Use /allow or /deny")
                     return
 
-                success = self.server._permission_manager.decide(permission_id, allowed)
+                body = self._read_body() or {}
+                remember = allowed and body.get("remember") is True
+                success = self.server._permission_manager.decide(
+                    permission_id, allowed, remember=remember
+                )
                 if success:
                     self._send_json(
                         {
@@ -919,10 +1050,38 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
         else:
             self._send_error(405, "Method not allowed")
 
+    def _confirm_execute(self, body: dict[str, Any]) -> bool:
+        """Ask the user to approve an API-submitted command (always CRITICAL, never remembered)."""
+        from ultron.actions.permissions import web_confirmations_enabled
+        from ultron.risk import RiskLevel
+
+        if not web_confirmations_enabled():
+            return True
+        manager = self.server._permission_manager
+        if not manager.can_prompt():
+            logger.warning("Denied API command: no JARVIS window is connected to confirm it")
+            return False
+        return manager.request_permission(
+            "execute_command",
+            RiskLevel.CRITICAL,
+            {
+                "command": body["command"],
+                "working_directory": body.get("working_directory"),
+                "source": "api",
+            },
+        )
+
     def _handle_execute_command(self) -> None:
+        if not web_security.execute_api_enabled():
+            self._send_error(403, "Command execution API is disabled")
+            return
         body = self._read_body()
-        if not body or "command" not in body:
+        if not body or "command" not in body or not isinstance(body["command"], str):
             self._send_error(400, "Missing 'command' field")
+            return
+        logger.warning("API command execution requested (%d chars)", len(body["command"]))
+        if not self._confirm_execute(body):
+            self._send_error(403, "Command was not approved in the JARVIS window")
             return
         try:
             from ultron.tools.execute import ExecuteCommand
@@ -939,8 +1098,9 @@ class JarvisRequestHandler(BaseHTTPRequestHandler):
                 working_directory=working_dir,
             )
             self._send_json(result)
-        except Exception as e:
-            self._send_json({"error": str(e)}, 500)
+        except Exception:
+            logger.exception("Command execution failed")
+            self._send_json({"error": "Command execution failed; see server log"}, 500)
 
 
 class BrainExecutionController:
@@ -965,7 +1125,10 @@ class BrainExecutionController:
         self._state = "executing"
 
     def emergency_stop(self):
+        # Idempotent: the UI's stop button and a second click must not raise, and
+        # a stop with nothing running is a no-op, not an error.
         self._stopped = True
+        self._paused = False
         self._state = "idle"
 
 
@@ -1035,7 +1198,10 @@ class JarvisAPI(ThreadedHTTPServer):
         brain: Any | None = None,
         registry: Any | None = None,
         memory: Any | None = None,
+        auth_token: str | None = None,
     ) -> None:
+        self.auth_token = web_security.resolve_token(auth_token)
+        self.allowed_hosts = web_security.extra_allowed_hosts()
         self._orchestrator = orchestrator
         self._brain = brain
         self._registry = registry
@@ -1050,8 +1216,20 @@ class JarvisAPI(ThreadedHTTPServer):
         self._current_state = "idle"
         self._execution_count = 0
 
+        self._bind_confirmation_gate()
+
         super().__init__((host, port), JarvisRequestHandler)
         logger.info("JARVIS API server initialized on %s:%d", host, port)
+
+    def _bind_confirmation_gate(self) -> None:
+        """Let a ``WebConfirmGate`` on the brain's agent prompt through this server."""
+        from ultron.actions.permissions import WebConfirmGate
+
+        agent = getattr(self._brain, "agent", None)
+        gate = getattr(agent, "_gate", None)
+        if isinstance(gate, WebConfirmGate):
+            gate.bind(self._permission_manager)
+            logger.info("Tool confirmations enabled in the UI (risk >= %s)", gate.min_risk.value)
 
     def get_current_state(self) -> dict[str, Any]:
         """Return current execution state for the frontend."""
@@ -1210,6 +1388,39 @@ class JarvisAPI(ThreadedHTTPServer):
                 engine._broadcast_wired = True  # type: ignore[attr-defined]
         except Exception as e:
             logger.debug("Could not wire voice broadcast: %s", e)
+
+    def _wire_wake_word_broadcast(self) -> None:
+        """Connect wake-word detections to the SSE broadcaster.
+
+        A detection also reaches the desktop shell, which listens on the same
+        callback to raise the window, so saying the wake word surfaces JARVIS
+        even when it started minimized to the tray.
+        """
+        try:
+            from ultron.tools.wake_word import WakeWordState, get_wake_word_engine
+
+            engine = get_wake_word_engine()
+
+            def _on_wake_state(state: WakeWordState) -> None:
+                self._event_broadcaster.broadcast(
+                    "wake_word",
+                    {"state": state.value, "wake_word": engine.wake_word},
+                )
+
+            def _on_detect(phrase: str, score: float) -> None:
+                self._event_broadcaster.broadcast(
+                    "wake_word_detected",
+                    {"wake_word": phrase, "score": round(score, 3)},
+                )
+
+            if getattr(engine, "_broadcast_wired", False) is False:
+                engine.add_state_listener(_on_wake_state)
+                engine.add_detection_listener(_on_detect)
+                # Marker attribute is created on the engine instance; it is not
+                # declared on WakeWordEngine.
+                engine._broadcast_wired = True  # type: ignore[attr-defined]
+        except Exception as e:
+            logger.debug("Could not wire wake-word broadcast: %s", e)
 
     # ── Actions ────────────────────────────────────────────────────
 

@@ -92,7 +92,9 @@ class InProcessBackend:
 
         # Build permission gate (web-friendly, allows remote decisions)
 
-        gate = PermissionGate()
+        from ultron.actions.permissions import WebConfirmGate, web_confirmations_enabled
+
+        gate: PermissionGate = WebConfirmGate() if web_confirmations_enabled() else PermissionGate()
 
         # Build agent
         agent = Agent(

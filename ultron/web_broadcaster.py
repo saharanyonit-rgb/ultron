@@ -33,6 +33,11 @@ class EventBroadcaster:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
+    def subscriber_count(self) -> int:
+        """Number of connected event streams (open UIs)."""
+        with self._lock:
+            return len(self._subscribers)
+
     def broadcast(self, event: str, data: Any) -> None:
         payload = f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
         dead: list[queue.Queue] = []

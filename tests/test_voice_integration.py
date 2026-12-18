@@ -14,7 +14,11 @@ import time
 from unittest.mock import MagicMock, patch
 
 import pytest
-import speech_recognition as _sr
+
+try:
+    import speech_recognition as _sr
+except ImportError:  # pragma: no cover - exercised only on a partial install
+    _sr = None
 
 from ultron.tools.voice import (
     GetVoiceState,
@@ -24,9 +28,26 @@ from ultron.tools.voice import (
     VoiceState,
     get_voice_engine,
 )
-from ultron.web import EventBroadcaster, JarvisAPI
+from ultron.web import JarvisAPI
 
-_UnknownValueError = _sr.UnknownValueError
+# The engine imports `speech_recognition` lazily and reports a missing package
+# as a normal `ImportError` result. The tests below patch that module by name,
+# so when it is not installed there is nothing to patch and every assertion
+# would fail on a Mock — that is a broken environment, not a code failure.
+# Collection must still succeed so the rest of the suite runs; only the
+# listen tests are marked, and they carry the reason with them.
+_HAS_SR = _sr is not None
+_requires_sr = pytest.mark.skipif(
+    not _HAS_SR,
+    reason="speech_recognition is not installed (pip install speechrecognition)",
+)
+
+if _HAS_SR:
+    _UnknownValueError = _sr.UnknownValueError
+else:
+
+    class _UnknownValueError(Exception):
+        """Stand-in so the module body stays importable without the package."""
 
 
 def _fresh_engine():
@@ -84,6 +105,7 @@ class TestVoiceEngineStateMachine:
 # ═══════════════════════════════════════════════════════════════════
 
 class TestVoiceEngineListen:
+    @_requires_sr
     def test_listen_success(self):
         engine = _fresh_engine()
         fake_audio = object()
@@ -110,6 +132,7 @@ class TestVoiceEngineListen:
         assert result["text"] == "hello jarvis"
         assert result["engine"] == "google"
 
+    @_requires_sr
     def test_listen_missing_microphone(self):
         engine = _fresh_engine()
 
@@ -120,6 +143,7 @@ class TestVoiceEngineListen:
         assert "microphone" in result.get("error", "").lower()
         assert engine.state == VoiceState.ERROR
 
+    @_requires_sr
     def test_listen_falls_back_to_processing_state(self):
         engine = _fresh_engine()
         states = []
@@ -227,6 +251,10 @@ def _start_server(port: int = 0) -> JarvisAPI:
     return server
 
 
+def _AUTH(server) -> dict[str, str]:
+    return {"Authorization": f"Bearer {server.auth_token}"}
+
+
 def _get_port(server: JarvisAPI) -> int:
     return server.server_address[1]
 
@@ -241,7 +269,7 @@ class TestVoiceHTTPEndpoints:
 
             server = _start_server()
             try:
-                r = httpx.get(f"http://127.0.0.1:{_get_port(server)}/api/voice")
+                r = httpx.get(f"http://127.0.0.1:{_get_port(server)}/api/voice", headers=_AUTH(server))
                 assert r.status_code == 200
                 data = r.json()
                 assert data["state"] == "idle"
@@ -261,6 +289,7 @@ class TestVoiceHTTPEndpoints:
                 r = httpx.post(
                     f"http://127.0.0.1:{_get_port(server)}/api/voice/speak",
                     json={"text": "hello"},
+                    headers=_AUTH(server),
                 )
                 assert r.status_code == 200
                 data = r.json()
@@ -273,7 +302,7 @@ class TestVoiceHTTPEndpoints:
         import httpx
         server = _start_server()
         try:
-            r = httpx.post(f"http://127.0.0.1:{_get_port(server)}/api/voice/speak", json={})
+            r = httpx.post(f"http://127.0.0.1:{_get_port(server)}/api/voice/speak", json={}, headers=_AUTH(server))
             assert r.status_code == 400
         finally:
             server.shutdown()
@@ -290,6 +319,7 @@ class TestVoiceHTTPEndpoints:
                 r = httpx.post(
                     f"http://127.0.0.1:{_get_port(server)}/api/voice/listen",
                     json={"timeout": 5},
+                    headers=_AUTH(server),
                 )
                 assert r.status_code == 200
                 data = r.json()
@@ -308,7 +338,7 @@ class TestVoiceHTTPEndpoints:
 
             server = _start_server()
             try:
-                r = httpx.post(f"http://127.0.0.1:{_get_port(server)}/api/voice/interrupt", json={})
+                r = httpx.post(f"http://127.0.0.1:{_get_port(server)}/api/voice/interrupt", json={}, headers=_AUTH(server))
                 assert r.status_code == 200
                 data = r.json()
                 assert data["interrupted"] is True

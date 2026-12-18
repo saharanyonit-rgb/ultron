@@ -13,7 +13,12 @@ Usage:
     python -m desktop --no-window          # Backend + tray only, no UI
     python -m desktop --no-tray            # Start without system tray
     python -m desktop --start-minimized    # Start hidden in the tray
+    python -m desktop --autostart          # Start with Windows logon (then exit)
+    python -m desktop --no-autostart       # Stop starting with Windows (then exit)
+    python -m desktop --autostart-status   # Show current autostart state (then exit)
     python -m desktop --port 8080          # Specify backend port
+    python -m desktop --no-wake-word       # Skip always-on 'hi jarvis' listening
+    python -m desktop --wake-word-test   # Self-test the wake word, then exit
 """
 
 from __future__ import annotations
@@ -32,6 +37,10 @@ import webbrowser
 from desktop.config import DesktopConfig, get_app_data_dir, get_logs_dir
 from desktop.notifications import NotificationManager
 from desktop.server import InProcessBackend
+from desktop.startup import describe as startup_describe
+from desktop.startup import is_registered as _autostart_is_registered
+from desktop.startup import set_enabled as _set_autostart_enabled
+from desktop.startup import startup_supported
 from desktop.tray import SystemTray
 from desktop.window import WINDOW_TITLE, NativeWindow, probe
 
@@ -41,6 +50,8 @@ logger = logging.getLogger("jarvis.desktop")
 APP_NAME = "JARVIS"
 APP_VERSION = "0.1.0"
 APP_DESCRIPTION = "Personal AI Desktop Assistant"
+
+_AUTOSTART_HINT = "Startup folder entry; safe to remove with --no-autostart"
 
 
 class JarvisDesktop:
@@ -63,6 +74,8 @@ class JarvisDesktop:
         self._setup_logging()
 
         logger.info(f"JARVIS Desktop v{APP_VERSION} starting...")
+
+        self._sync_autostart_config()
 
         # Check for single instance
         if not self._acquire_instance_lock():
@@ -87,6 +100,13 @@ class JarvisDesktop:
             # Start system tray
             if not self.args.no_tray:
                 self._start_tray()
+
+            # Raise the window when the wake word is heard, so saying "hi jarvis"
+            # surfaces JARVIS even when it booted minimized to the tray.
+            self._wire_wake_word()
+
+            # Start always-on wake-word listening if configured
+            self._autostart_wake_word()
 
             # Send startup notification
             if self.config.show_notifications and self.notifications:
@@ -120,6 +140,57 @@ class JarvisDesktop:
 
         return 0
 
+    def _wire_wake_word(self) -> None:
+        """Bring the UI up when the wake word is detected."""
+        try:
+            from ultron.tools.wake_word import get_wake_word_engine
+
+            get_wake_word_engine().add_detection_listener(self._on_wake_detected)
+        except Exception as exc:
+            logger.debug("Could not wire wake-word listener: %s", exc)
+
+    def _on_wake_detected(self, phrase: str, score: float) -> None:
+        """Wake word heard: surface the UI and let the frontend start a turn."""
+        logger.info("Wake word %r detected (score %.2f)", phrase, score)
+        if self.notifications:
+            self.notifications.notify("JARVIS", "I'm listening", duration=2)
+        self._show_ui()
+
+    def _autostart_wake_word(self) -> None:
+        """Start always-on listening when configured to."""
+        if self.args.no_wake_word:
+            return
+        try:
+            from ultron.config import load_config
+            from ultron.tools.wake_word import get_wake_word_engine
+
+            if not load_config().wake_word.autostart:
+                return
+            if get_wake_word_engine().start():
+                logger.info("Wake-word listener started")
+            else:
+                logger.warning("Wake-word listener did not start")
+        except Exception as exc:
+            logger.warning("Could not start the wake-word listener: %s", exc)
+
+    def _sync_autostart_config(self) -> None:
+        """Treat the real Startup folder as the source of truth.
+
+        The stored config flag can drift from reality (artefact deleted by
+        hand, interpreter moved, config edited by hand), so reconcile on every
+        launch and warn when the user believes they are set up but are not.
+        """
+        if not startup_supported():
+            self.config.start_with_windows = False
+            return
+
+        registered = _autostart_is_registered()
+        if self.config.start_with_windows and not registered:
+            logger.warning(
+                "Config says start-with-Windows is on, but no Startup entry "
+                "exists. Re-run with --autostart to repair."
+            )
+        self.config.start_with_windows = registered
 
     def _setup_logging(self) -> None:
         """Configure logging for the desktop application."""
@@ -211,7 +282,7 @@ class JarvisDesktop:
         while time.time() < deadline:
             try:
                 conn = http.client.HTTPConnection(self.backend.host, self.backend.port, timeout=2)
-                conn.request("GET", "/api/status")
+                conn.request("GET", "/api/health")
                 response = conn.getresponse()
                 conn.close()
                 if response.status == 200:
@@ -231,10 +302,45 @@ class JarvisDesktop:
             on_show=self._on_tray_show,
             on_exit=self._on_tray_exit,
             accent_color=self.config.accent_color,
+            start_with_windows=self.config.start_with_windows,
+            on_toggle_autostart=self._on_toggle_autostart,
+            autostart_supported=startup_supported(),
         )
 
         if not self.tray.start():
             logger.warning("Failed to start system tray (pystray not available)")
+
+    def _on_toggle_autostart(self, enabled: bool) -> None:
+        """Handle the tray 'Start with Windows' checkbox."""
+        logger.info("Startup with Windows toggled to %s", enabled)
+        applied = _set_autostart_enabled(enabled)
+
+        if applied:
+            self.config.start_with_windows = enabled
+            try:
+                self.config.save()
+            except Exception as exc:
+                logger.warning("Could not save config: %s", exc)
+        else:
+            logger.error("Could not %s startup registration", "enable" if enabled else "disable")
+
+        # Reflect what actually happened, not what was requested.
+        if self.tray:
+            self.tray.set_autostart_state(enabled and applied)
+
+        if self.notifications:
+            if applied:
+                self.notifications.notify(
+                    "Startup Updated",
+                    f"JARVIS will {'start' if enabled else 'not start'} with Windows",
+                    duration=3,
+                )
+            else:
+                self.notifications.notify(
+                    "Startup Update Failed",
+                    "Could not modify the Windows Startup folder",
+                    duration=5,
+                )
 
     def _on_tray_open(self) -> None:
         """Handle tray 'Open' click."""
@@ -344,6 +450,9 @@ class JarvisDesktop:
             print("  Press Ctrl+C to exit")
         if self.tray and self.tray.is_running:
             print("  System tray icon is active")
+        if startup_supported():
+            state = "enabled" if self.config.start_with_windows else "disabled"
+            print(f"  Autostart: {state}")
         print()
         print("=" * 60)
         print()
@@ -364,6 +473,14 @@ class JarvisDesktop:
         # Stop tray
         if self.tray:
             self.tray.stop()
+
+        # Release the microphone held by the wake-word listener
+        try:
+            from ultron.tools.wake_word import get_wake_word_engine
+
+            get_wake_word_engine().stop()
+        except Exception:
+            pass
 
         # Stop backend
         if self.backend:
@@ -440,6 +557,50 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Start minimized to tray",
     )
+    startup_group = parser.add_mutually_exclusive_group()
+    startup_group.add_argument(
+        "--autostart",
+        action="store_true",
+        help=f"Register JARVIS to start with Windows logon, then exit ({_AUTOSTART_HINT})",
+    )
+    startup_group.add_argument(
+        "--no-autostart",
+        action="store_true",
+        help="Remove JARVIS from the Windows Startup folder, then exit",
+    )
+    parser.add_argument(
+        "--autostart-status",
+        action="store_true",
+        help="Print the current startup-registration state, then exit",
+    )
+    parser.add_argument(
+        "--no-wake-word",
+        action="store_true",
+        help="Do not start always-on 'hi jarvis' listening at launch",
+    )
+    parser.add_argument(
+        "--wake-word-test",
+        action="store_true",
+        help="Self-test: listen for the wake word and report PASS/FAIL, then exit",
+    )
+    parser.add_argument(
+        "--wake-word-test-seconds",
+        type=int,
+        default=20,
+        help="How long --wake-word-test listens (default: 20)",
+    )
+    parser.add_argument(
+        "--wake-word",
+        type=str,
+        default=None,
+        help="Wake phrase for --wake-word-test (default: from .env, else 'hi jarvis')",
+    )
+    parser.add_argument(
+        "--wake-word-threshold",
+        type=float,
+        default=0.5,
+        help="Detection threshold 0..1 for --wake-word-test (default: 0.5)",
+    )
     parser.add_argument(
         "--debug",
         action="store_true",
@@ -458,9 +619,145 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
+def _handle_wake_word_test(args: argparse.Namespace) -> int | None:
+    """Run the wake-word self-test: listen and report whether the phrase fired.
+
+    Verification requires a human voice, so this exists as a command rather
+    than a test: it prints a live score meter and a PASS/FAIL verdict.
+    """
+    if not args.wake_word_test:
+        return None
+
+    from ultron.tools.wake_word import WakeWordEngine, WakeWordState
+
+    if not args.wake_word:
+        try:
+            from ultron.config import load_config
+
+            args.wake_word = load_config().wake_word.phrase
+        except Exception:
+            # A missing provider key must not block testing the microphone.
+            args.wake_word = "hi jarvis"
+
+    engine = WakeWordEngine(
+        wake_word=args.wake_word,
+        threshold=args.wake_word_threshold,
+        cooldown=0.0,
+    )
+    hits: list[tuple[str, float]] = []
+    peak = 0.0
+    engine.add_detection_listener(lambda phrase, score: hits.append((phrase, score)))
+
+    def _on_score(score: float) -> None:
+        nonlocal peak
+        peak = max(peak, score)
+
+    engine.add_score_listener(_on_score)
+
+    print(f'Wake-word self-test — say "{engine.wake_word}" out loud.')
+    print("Unplug headphones first, or the mic will never hear the speakers.")
+    print(f"Listening for {args.wake_word_test_seconds}s (threshold {engine.threshold})...\n")
+
+    if not engine.start():
+        print(f"\nFAILED to start the listener: {engine.last_error}", file=sys.stderr)
+        return 1
+
+    deadline = time.time() + args.wake_word_test_seconds
+    width = 40
+    try:
+        while time.time() < deadline and not hits:
+            if engine.state is WakeWordState.ERROR:
+                print(f"\nFAILED: {engine.last_error}", file=sys.stderr)
+                return 1
+            filled = min(width, int((peak / engine.threshold) * width))
+            bar = "#" * filled + "." * (width - filled)
+            sys.stdout.write(f"\r  [{bar}] {peak:.3f}   ")
+            sys.stdout.flush()
+            time.sleep(0.1)
+    finally:
+        engine.stop()
+        sys.stdout.write("\r" + " " * (width + 20) + "\r")
+
+    print(f"  peak score : {peak:.4f}  (threshold {engine.threshold})")
+    if hits:
+        phrase, score = hits[0]
+        print(f'  DETECTED   : "{phrase}" at {score:.3f}')
+        print("\nPASS — the wake word works.")
+        return 0
+
+    print("  DETECTED   : nothing")
+    print("\nFAIL — the phrase was not heard. Try speaking closer to the mic,")
+    print("       or lower the threshold with --wake-word-threshold 0.35.")
+    return 1
+
+
+def _persist_autostart_config(enabled: bool) -> None:
+    """Mirror a successful registration change into the stored desktop config.
+
+    Not fatal on failure: the Startup folder is the source of truth and is
+    reconciled again on the next launch.
+    """
+    config = DesktopConfig.load()
+    if config.start_with_windows == enabled:
+        return
+    config.start_with_windows = enabled
+    try:
+        config.save()
+    except Exception as exc:
+        print(f"  Warning: could not update desktop config: {exc}", file=sys.stderr)
+
+
+def _handle_autostart_cli(args: argparse.Namespace) -> int | None:
+    """Handle the startup-registration flags.
+
+    Returns an exit code when the flags were handled (and the GUI should not
+    start), or None to continue into normal startup.
+    """
+    if not (args.autostart or args.no_autostart or args.autostart_status):
+        return None
+
+    if args.autostart_status:
+        enabled = _autostart_is_registered()
+        print(f"Autostart: {'ENABLED' if enabled else 'disabled'}")
+        print(f"  Entry: {startup_describe()}")
+        return 0
+
+    if not startup_supported():
+        print(
+            "Startup registration is not supported on this system "
+            "(no per-user Windows Startup folder).",
+            file=sys.stderr,
+        )
+        return 1
+
+    action = "Enabling" if args.autostart else "Disabling"
+    print(f"{action} autostart...")
+
+    if _set_autostart_enabled(args.autostart):
+        if args.autostart:
+            print(f"  JARVIS will now start with Windows ({startup_describe()}).")
+            print("  It launches minimized to the tray.")
+        else:
+            print("  Removed JARVIS from Windows startup.")
+        _persist_autostart_config(args.autostart)
+        return 0
+
+    print("  Failed to update the Windows Startup folder.", file=sys.stderr)
+    return 1
+
+
 def main() -> int:
     """Main entry point."""
     args = parse_args()
+
+    exit_code = _handle_wake_word_test(args)
+    if exit_code is not None:
+        return exit_code
+
+    exit_code = _handle_autostart_cli(args)
+    if exit_code is not None:
+        return exit_code
+
     app = JarvisDesktop(args)
     return app.run()
 

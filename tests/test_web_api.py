@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from ultron.web import EventBroadcaster, JarvisAPI, JarvisRequestHandler
+from ultron.web import EventBroadcaster, JarvisAPI
 
 
 def _start_server(port: int = 0) -> JarvisAPI:
@@ -23,6 +22,11 @@ def _start_server(port: int = 0) -> JarvisAPI:
 
 def _get_port(server: JarvisAPI) -> int:
     return server.server_address[1]
+
+
+def _auth(server: JarvisAPI) -> dict[str, str]:
+    """Credentials the real UI would present."""
+    return {"Authorization": f"Bearer {server.auth_token}"}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -192,7 +196,7 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.get(f"http://127.0.0.1:{port}/api/status")
+            r = httpx.get(f"http://127.0.0.1:{port}/api/status", headers=_auth(server))
             assert r.status_code == 200
             data = r.json()
             assert data["status"] == "running"
@@ -204,7 +208,7 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.get(f"http://127.0.0.1:{port}/api/goals")
+            r = httpx.get(f"http://127.0.0.1:{port}/api/goals", headers=_auth(server))
             assert r.status_code == 200
             assert r.json()["goals"] == []
         finally:
@@ -218,12 +222,13 @@ class TestHTTPIntegration:
             r = httpx.post(
                 f"http://127.0.0.1:{port}/api/goals",
                 json={"description": "Do something cool"},
+                headers=_auth(server),
             )
             assert r.status_code == 201
             data = r.json()
             assert data["description"] == "Do something cool"
 
-            r2 = httpx.get(f"http://127.0.0.1:{port}/api/goals")
+            r2 = httpx.get(f"http://127.0.0.1:{port}/api/goals", headers=_auth(server))
             assert len(r2.json()["goals"]) == 1
         finally:
             server.shutdown()
@@ -233,7 +238,7 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.post(f"http://127.0.0.1:{port}/api/goals", json={})
+            r = httpx.post(f"http://127.0.0.1:{port}/api/goals", json={}, headers=_auth(server))
             assert r.status_code == 400
             assert "error" in r.json()
         finally:
@@ -244,7 +249,7 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.get(f"http://127.0.0.1:{port}/api/goals/nope")
+            r = httpx.get(f"http://127.0.0.1:{port}/api/goals/nope", headers=_auth(server))
             assert r.status_code == 404
         finally:
             server.shutdown()
@@ -254,7 +259,7 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.get(f"http://127.0.0.1:{port}/api/tools")
+            r = httpx.get(f"http://127.0.0.1:{port}/api/tools", headers=_auth(server))
             assert r.status_code == 200
             assert "tools" in r.json()
         finally:
@@ -265,7 +270,7 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.get(f"http://127.0.0.1:{port}/api/control")
+            r = httpx.get(f"http://127.0.0.1:{port}/api/control", headers=_auth(server))
             assert r.status_code == 200
         finally:
             server.shutdown()
@@ -287,17 +292,20 @@ class TestHTTPIntegration:
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.get(f"http://127.0.0.1:{port}/api/nonexistent")
+            r = httpx.get(f"http://127.0.0.1:{port}/api/nonexistent", headers=_auth(server))
             assert r.status_code == 404
         finally:
             server.shutdown()
 
-    def test_cors_headers(self):
+    def test_no_wildcard_cors_headers(self):
         import httpx
         server = _start_server()
         port = _get_port(server)
         try:
-            r = httpx.options(f"http://127.0.0.1:{port}/api/status")
-            assert r.headers.get("access-control-allow-origin") == "*"
+            r = httpx.get(f"http://127.0.0.1:{port}/api/health")
+            assert r.status_code == 200
+            assert "access-control-allow-origin" not in r.headers
+            pre = httpx.options(f"http://127.0.0.1:{port}/api/status")
+            assert "access-control-allow-origin" not in pre.headers
         finally:
             server.shutdown()

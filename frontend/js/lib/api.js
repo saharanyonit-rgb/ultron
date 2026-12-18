@@ -8,6 +8,14 @@
  */
 
 const BASE = '';
+
+/**
+ * The backend embeds a per-run API token in the served page. Every API call
+ * must present it; the server rejects anything else with 401.
+ */
+export function apiToken() {
+  return document.querySelector('meta[name="jarvis-token"]')?.content || '';
+}
 const DEFAULT_TIMEOUT = 8000;
 
 class ApiError extends Error {
@@ -27,7 +35,10 @@ async function request(path, { method = 'GET', body, timeout = DEFAULT_TIMEOUT, 
   try {
     const res = await fetch(BASE + path, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: {
+        Authorization: `Bearer ${apiToken()}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-cache',
       signal: controller.signal,
@@ -115,7 +126,9 @@ export const deleteReminder = (id) => del(`/api/reminders/${encodeURIComponent(i
 
 /* ── Permissions ─────────────────────────────────────────────────── */
 export const listPermissions = () => get('/api/permissions');
-export const allowPermission = (id) => post(`/api/permissions/${encodeURIComponent(id)}/allow`, {});
+export const allowPermission = (id, remember = false) =>
+  post(`/api/permissions/${encodeURIComponent(id)}/allow`, remember ? { remember: true } : {});
+export const revokePermissionGrants = () => post('/api/permissions/revoke-all', {});
 export const denyPermission = (id) => post(`/api/permissions/${encodeURIComponent(id)}/deny`, {});
 
 /* ── Android device bridge ───────────────────────────────────────── */

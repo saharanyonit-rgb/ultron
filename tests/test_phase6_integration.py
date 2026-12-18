@@ -12,27 +12,26 @@ Tests:
 9. Provider regression (gemini)
 """
 
+import queue
 import threading
 import time
-import json
-import queue
 from unittest.mock import MagicMock
 
 import pytest
 
-from ultron.config import load_config
-from ultron.llm import build_provider
-from ultron.tools import ToolRegistry
-from ultron.tools.execution import ToolExecutor
-from ultron.audit import AuditLogger
-from ultron.status import StatusReporter
+from ultron.actions import PermissionGate
 from ultron.agent_manager import AgentManager
-from ultron.orchestrator import Orchestrator, OrchestratorConfig
+from ultron.audit import AuditLogger
+from ultron.config import load_config
 from ultron.core.agent import Agent
 from ultron.core.brain import Brain
+from ultron.llm import build_provider
 from ultron.memory import Memory
-from ultron.actions import PermissionGate
-from ultron.task import Task, TaskGraph, TaskStatus
+from ultron.orchestrator import Orchestrator, OrchestratorConfig
+from ultron.status import StatusReporter
+from ultron.task import Task, TaskStatus
+from ultron.tools import ToolRegistry
+from ultron.tools.execution import ToolExecutor
 from ultron.web import JarvisAPI
 from ultron.web_broadcaster import EventBroadcaster
 
@@ -118,8 +117,9 @@ class TestBackendHealth:
         provider = build_provider(config)
         registry = ToolRegistry()
         tool_executor = ToolExecutor(registry)
-        from ultron.actions.audit_log import AuditLog
         import tempfile
+
+        from ultron.actions.audit_log import AuditLog
         with tempfile.NamedTemporaryFile(delete=False, suffix='.jsonl') as f:
             audit = AuditLog(f.name)
         status = StatusReporter()
@@ -156,7 +156,7 @@ class TestBackendHealth:
 
         try:
             import requests
-            r = requests.get('http://127.0.0.1:8099/api/status', timeout=5)
+            r = requests.get('http://127.0.0.1:8099/api/status', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
             assert r.status_code == 200
             data = r.json()
             assert 'status' in data
@@ -173,8 +173,6 @@ class TestTaskStatusRegression:
     def test_verified_task_remains_completed(self):
         """Regression test: verified tasks must remain COMPLETED, not RUNNING."""
         from ultron.orchestrator import Orchestrator
-        from ultron.task import Task, TaskStatus
-        from ultron.verification_v5 import VerificationEngine, VerificationCheckType
 
         config = OrchestratorConfig(enable_verification=True)
         registry = ToolRegistry()
@@ -210,7 +208,6 @@ class TestTaskStatusRegression:
     def test_task_without_verification_criteria_skipped(self):
         """Tasks without verification criteria should not be modified."""
         from ultron.orchestrator import Orchestrator
-        from ultron.task import Task, TaskStatus
 
         config = OrchestratorConfig(enable_verification=True)
         registry = ToolRegistry()
@@ -271,12 +268,12 @@ class TestGoalExecution:
 
     def test_simple_goal_execution(self):
         """Test that a simple goal executes successfully."""
+        from ultron.agent_manager import AgentManager
+        from ultron.audit import AuditLogger
         from ultron.orchestrator import Orchestrator, OrchestratorConfig
+        from ultron.status import StatusReporter
         from ultron.tools import ToolRegistry
         from ultron.tools.execution import ToolExecutor
-        from ultron.audit import AuditLogger
-        from ultron.status import StatusReporter
-        from ultron.agent_manager import AgentManager
 
         config = load_config()
         provider = build_provider(config)
@@ -388,7 +385,7 @@ class TestPermissionManager:
 
     def test_permission_manager_creation(self):
         """Test that PermissionManager can be created."""
-        from ultron.permission_manager import PermissionManager, redact_sensitive
+        from ultron.permission_manager import PermissionManager
 
         pm = PermissionManager()
         assert pm is not None
@@ -459,11 +456,10 @@ class TestPermissionManager:
 
     def test_permission_event_broadcast(self):
         """Test that permission events are properly structured."""
+        import queue
+
         from ultron.permission_manager import PermissionManager
         from ultron.web_broadcaster import EventBroadcaster
-        from ultron.risk import RiskLevel
-        import threading
-        import queue
 
         broadcaster = EventBroadcaster()
         pm = PermissionManager(broadcaster=broadcaster)
@@ -496,17 +492,18 @@ class TestPermissionAPI:
 
     def test_permission_endpoints_exist(self):
         """Test that permission API endpoints can be called."""
-        import requests
         import threading
         import time
 
-        from ultron.web import JarvisAPI
+        import requests
+
+        from ultron.agent_manager import AgentManager
+        from ultron.audit import AuditLogger
         from ultron.orchestrator import Orchestrator, OrchestratorConfig
+        from ultron.status import StatusReporter
         from ultron.tools import ToolRegistry
         from ultron.tools.execution import ToolExecutor
-        from ultron.audit import AuditLogger
-        from ultron.status import StatusReporter
-        from ultron.agent_manager import AgentManager
+        from ultron.web import JarvisAPI
 
         config = load_config()
         provider = build_provider(config)
@@ -538,13 +535,13 @@ class TestPermissionAPI:
 
         try:
             # Test GET /api/permissions - should return empty list
-            r = requests.get('http://127.0.0.1:8097/api/permissions', timeout=5)
+            r = requests.get('http://127.0.0.1:8097/api/permissions', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
             assert r.status_code == 200
             data = r.json()
             assert 'pending' in data
 
             # Test POST /api/permissions/nonexistent/allow - should return 404
-            r = requests.post('http://127.0.0.1:8097/api/permissions/nonexistent-id/allow', timeout=5)
+            r = requests.post('http://127.0.0.1:8097/api/permissions/nonexistent-id/allow', headers={'Authorization': f'Bearer {web_server.auth_token}'}, timeout=5)
             assert r.status_code == 404
 
         finally:
