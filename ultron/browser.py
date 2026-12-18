@@ -261,6 +261,38 @@ class MockBrowserSession(BrowserSession):
         return self._running
 
 
+class UnavailableBrowserSession(BrowserSession):
+    """Honest stand-in used when no real browser can be driven.
+
+    Every operation fails with a clear reason. It never fabricates a page, a
+    click, or a screenshot, so callers and the LLM cannot mistake "no browser"
+    for success.
+    """
+
+    def __init__(self, reason: str) -> None:
+        self.unavailable_reason = reason
+
+    def start(self) -> None:
+        logger.warning("Browser unavailable: %s", self.unavailable_reason)
+
+    def stop(self) -> None:
+        return None
+
+    def navigate(self, url: str) -> BrowserResult:
+        return BrowserResult(
+            action=BrowserAction.NAVIGATE,
+            success=False,
+            error=f"Browser unavailable: {self.unavailable_reason}",
+            url=url,
+        )
+
+    def get_page(self) -> BrowserPage | None:
+        return None
+
+    def is_running(self) -> bool:
+        return False
+
+
 class PlaywrightBrowserPage(BrowserPage):
     """Real browser page using Playwright."""
 
@@ -390,13 +422,22 @@ class PlaywrightBrowserSession(BrowserSession):
 
 
 def create_default_session() -> BrowserSession:
-    """Create a real Playwright browser session, fall back to mock."""
+    """Create a real Playwright browser session.
+
+    When one cannot be created this returns an :class:`UnavailableBrowserSession`
+    whose operations fail with an explicit reason. It never returns a mock:
+    `MockBrowserSession` exists for tests only and must be passed in explicitly.
+    """
     try:
         import asyncio
 
         asyncio.get_running_loop()
-        logger.info("Async event loop detected, using mock browser for compatibility")
-        return MockBrowserSession()
+        reason = (
+            "running inside an asyncio event loop, where the synchronous Playwright "
+            "API cannot be used"
+        )
+        logger.warning("Browser unavailable: %s", reason)
+        return UnavailableBrowserSession(reason)
     except RuntimeError:
         pass
     try:
@@ -405,8 +446,9 @@ def create_default_session() -> BrowserSession:
 
         return PlaywrightBrowserSession(headless=False)
     except ImportError:
-        logger.warning("Playwright not installed, using mock browser")
-        return MockBrowserSession()
+        reason = "Playwright is not installed (pip install playwright && playwright install)"
+        logger.warning("Browser unavailable: %s", reason)
+        return UnavailableBrowserSession(reason)
 
 
 class BrowserTool:
@@ -431,6 +473,10 @@ class BrowserTool:
     @property
     def session(self) -> BrowserSession:
         return self._session
+
+    def _no_page_message(self) -> str:
+        reason = getattr(self._session, "unavailable_reason", None)
+        return f"Browser unavailable: {reason}" if reason else "No page loaded"
 
     @property
     def network_guard(self) -> NetworkSecurityGuard:
@@ -472,7 +518,7 @@ class BrowserTool:
             return BrowserResult(
                 action=BrowserAction.READ,
                 success=False,
-                error="No page loaded",
+                error=self._no_page_message(),
             )
         return BrowserResult(
             action=BrowserAction.READ,
@@ -496,7 +542,7 @@ class BrowserTool:
             return BrowserResult(
                 action=BrowserAction.CLICK,
                 success=False,
-                error="No page loaded",
+                error=self._no_page_message(),
             )
         return page.click(selector)
 
@@ -514,7 +560,7 @@ class BrowserTool:
             return BrowserResult(
                 action=BrowserAction.FILL,
                 success=False,
-                error="No page loaded",
+                error=self._no_page_message(),
             )
         return page.fill(selector, value)
 
@@ -525,7 +571,7 @@ class BrowserTool:
             return BrowserResult(
                 action=BrowserAction.SCREENSHOT,
                 success=False,
-                error="No page loaded",
+                error=self._no_page_message(),
             )
         return page.screenshot()
 
@@ -538,6 +584,7 @@ __all__ = [
     "BrowserTool",
     "MockBrowserPage",
     "MockBrowserSession",
+    "UnavailableBrowserSession",
     "PlaywrightBrowserPage",
     "PlaywrightBrowserSession",
     "BROWSER_RISK_MAP",

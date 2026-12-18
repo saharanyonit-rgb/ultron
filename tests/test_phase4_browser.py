@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from ultron.browser import (
+    BROWSER_RISK_MAP,
     BrowserAction,
     BrowserResult,
     BrowserTool,
     MockBrowserPage,
     MockBrowserSession,
-    BROWSER_RISK_MAP,
 )
 from ultron.risk import RiskLevel
 
@@ -81,13 +81,13 @@ def test_mock_browser_session_navigate_not_started():
 
 
 def test_browser_tool_navigate():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     result = tool.navigate("https://example.com")
     assert result.success is True
 
 
 def test_browser_tool_read_page():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     tool.navigate("https://example.com")
     result = tool.read_page()
     assert result.success is True
@@ -95,35 +95,35 @@ def test_browser_tool_read_page():
 
 
 def test_browser_tool_read_page_no_page():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     result = tool.read_page()
     assert result.success is False
     assert "No page loaded" in result.error
 
 
 def test_browser_tool_click():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     tool.navigate("https://example.com")
     result = tool.click_element("button")
     assert result.success is True
 
 
 def test_browser_tool_fill_form():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     tool.navigate("https://example.com")
     result = tool.fill_form("input", "value")
     assert result.success is True
 
 
 def test_browser_tool_screenshot():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     tool.navigate("https://example.com")
     result = tool.take_screenshot()
     assert result.success is True
 
 
 def test_browser_tool_get_risk_level():
-    tool = BrowserTool()
+    tool = BrowserTool(session=MockBrowserSession())
     assert tool.get_risk_level(BrowserAction.READ) == RiskLevel.READ
     assert tool.get_risk_level(BrowserAction.CLICK) == RiskLevel.LOW
     assert tool.get_risk_level(BrowserAction.FILL) == RiskLevel.MEDIUM

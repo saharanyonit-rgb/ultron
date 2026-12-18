@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
-
-from ultron.browser import BrowserResult, BrowserTool, MockBrowserSession
+from ultron.browser import BrowserTool, MockBrowserSession
 from ultron.network_security import (
     BrowserSandboxPolicy,
     BrowserSecurityGuard,
@@ -12,15 +10,9 @@ from ultron.network_security import (
     NetworkSecurityGuard,
 )
 from ultron.tools.browser_tools import (
-    ClickElement,
-    FillFormField,
-    NavigateUrl,
-    ReadPage,
-    TakeBrowserScreenshot,
     get_browser_tools,
 )
 from ultron.tools.urls import OpenUrl
-
 
 # ═══════════════════════════════════════════════════════════════════
 # NetworkSecurityGuard: Private-IP Blocking
@@ -125,7 +117,7 @@ class TestBrowserToolSecurity:
         assert "blocked" in result.error.lower()
 
     def test_navigate_allowed(self):
-        bt = BrowserTool()
+        bt = BrowserTool(session=MockBrowserSession())
         result = bt.navigate("https://example.com")
         assert result.success is True
 
@@ -159,7 +151,7 @@ class TestBrowserToolSecurity:
         assert result.success is True
 
     def test_security_guards_accessible(self):
-        bt = BrowserTool()
+        bt = BrowserTool(session=MockBrowserSession())
         assert bt.network_guard is not None
         assert bt.browser_guard is not None
 

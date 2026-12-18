@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from ultron.audit import AuditLogger, EventType
+from ultron.audit import AuditLogger
 from ultron.browser import BrowserTool, MockBrowserSession
-from ultron.execution_state import ExecutionStateStore, StepState, TaskState, TaskStatus
-from ultron.policy import PolicyAction, PolicyEngine
+from ultron.execution_state import ExecutionStateStore, StepState, TaskState
+from ultron.policy import PolicyEngine
 from ultron.recovery import RecoveryEngine
-from ultron.risk import RiskClassifier, RiskLevel
+from ultron.risk import RiskClassifier
 from ultron.sandbox import LocalSandbox
-from ultron.status import StatusReporter, StatusEvent, CallbackSubscriber
-from ultron.tools.command import CommandExecutor
+from ultron.status import CallbackSubscriber, StatusEvent, StatusReporter
 from ultron.tools.filesystem import FilesystemTool
 
 
@@ -90,7 +89,7 @@ def test_sandbox_filesystem_integration(tmp_path):
 
 def test_browser_permission_integration():
     """Test: Browser → Permission → Execution"""
-    browser = BrowserTool()
+    browser = BrowserTool(session=MockBrowserSession())
     policy = PolicyEngine(confirm_callback=lambda t, a, r: True)
 
     # Navigate (low risk, should be allowed)
