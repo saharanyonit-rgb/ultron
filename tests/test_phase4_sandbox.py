@@ -81,3 +81,33 @@ def test_local_sandbox_multiple_commands():
         r2 = sandbox.execute("echo second")
         assert r1.status in (SandboxStatus.COMPLETED, SandboxStatus.FAILED)
         assert r2.status in (SandboxStatus.COMPLETED, SandboxStatus.FAILED)
+
+
+def _read_env(sandbox, name):
+    import sys
+
+    cmd = f"\"{sys.executable}\" -c \"import os;print(os.environ.get('{name}','MISSING'))\""
+    return sandbox.execute(cmd).stdout.strip()
+
+
+def test_local_sandbox_does_not_leak_credentials(monkeypatch):
+    monkeypatch.setenv("JARVIS_TEST_API_KEY", "super-secret-value")
+    monkeypatch.setenv("JARVIS_TEST_PLAIN", "visible")
+    with LocalSandbox() as sb:
+        assert _read_env(sb, "JARVIS_TEST_API_KEY") == "MISSING"
+        assert _read_env(sb, "JARVIS_TEST_PLAIN") == "visible"
+
+
+def test_restricted_sandbox_uses_an_allow_list(monkeypatch):
+    monkeypatch.setenv("JARVIS_TEST_PLAIN", "visible")
+    with RestrictedSandbox() as sb:
+        assert _read_env(sb, "JARVIS_TEST_PLAIN") == "MISSING"
+        assert sb.execute("echo hi").stdout.strip() == "hi"
+
+
+def test_explicit_env_still_reaches_a_restricted_command():
+    with RestrictedSandbox() as sb:
+        import sys
+
+        cmd = f'"{sys.executable}" -c "import os;print(os.environ[\'X_PASSED\'])"'
+        assert sb.execute(cmd, env={"X_PASSED": "yes"}).stdout.strip() == "yes"

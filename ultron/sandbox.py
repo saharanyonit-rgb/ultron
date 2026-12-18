@@ -68,6 +68,45 @@ class SandboxResult:
         }
 
 
+_SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH")
+
+# What a restricted command genuinely needs to start on Windows and POSIX.
+_RESTRICTED_ENV_ALLOW = frozenset(
+    {
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "HOME",
+        "USERPROFILE",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "OS",
+        "PROCESSOR_ARCHITECTURE",
+    }
+)
+
+
+def _without_secrets(environ: dict[str, str]) -> dict[str, str]:
+    """Copy of `environ` minus variables that look like credentials.
+
+    Provider API keys, GitHub tokens and similar live in the process
+    environment; a command run for the model must not inherit them.
+    """
+    return {k: v for k, v in environ.items() if not any(m in k.upper() for m in _SECRET_MARKERS)}
+
+
+def _restricted_env(environ: dict[str, str]) -> dict[str, str]:
+    """Only the allow-listed variables needed to run a program."""
+    return {k: v for k, v in environ.items() if k.upper() in _RESTRICTED_ENV_ALLOW}
+
+
 class Sandbox(ABC):
     """Abstract base class for sandbox implementations."""
 
@@ -98,7 +137,10 @@ class Sandbox(ABC):
 
 
 class LocalSandbox(Sandbox):
-    """Local filesystem sandbox with isolated working directory."""
+    """Local sandbox: a throw-away working directory and a credential-free environment.
+
+    Commands run as the current user; this is not an isolation boundary.
+    """
 
     def __init__(
         self,
@@ -122,6 +164,9 @@ class LocalSandbox(Sandbox):
         self._status = SandboxStatus.CREATED
         logger.info("Sandbox created: %s", self._workspace)
 
+    def _base_env(self) -> dict[str, str]:
+        return _without_secrets(dict(os.environ))
+
     def execute(
         self,
         command: str,
@@ -137,8 +182,8 @@ class LocalSandbox(Sandbox):
 
         start_time = time.time()
 
-        # Build environment: inherit current + sandbox additions
-        exec_env = dict(os.environ)
+        # Inherit the environment, minus anything that looks like a credential.
+        exec_env = self._base_env()
         if env:
             exec_env.update(env)
         exec_env["JARVIS_SANDBOX"] = "1"
@@ -228,25 +273,20 @@ class LocalSandbox(Sandbox):
             self.cleanup()
 
 
-class RestrictedSandbox(Sandbox):
-    """Sandbox with additional restrictions (placeholder for future implementation)."""
+class RestrictedSandbox(LocalSandbox):
+    """LocalSandbox that starts commands with a minimal, allow-listed environment.
+
+    Not an isolation boundary: commands still run as the current user with
+    normal file and network access. What it guarantees is that nothing from
+    the parent environment other than the allow-list (`_RESTRICTED_ENV_ALLOW`)
+    reaches the command unless the caller passes it explicitly via `env`.
+    """
 
     def __init__(self, base_dir: str | Path | None = None) -> None:
-        self._local = LocalSandbox(base_dir, prefix="jarvis_restricted_")
+        super().__init__(base_dir, prefix="jarvis_restricted_")
 
-    def create(self) -> None:
-        self._local.create()
-
-    def execute(
-        self, command: str, timeout: int = 30, env: dict[str, str] | None = None
-    ) -> SandboxResult:
-        return self._local.execute(command, timeout, env)
-
-    def cleanup(self) -> None:
-        self._local.cleanup()
-
-    def get_workspace(self) -> Path:
-        return self._local.get_workspace()
+    def _base_env(self) -> dict[str, str]:
+        return _restricted_env(dict(os.environ))
 
 
 __all__ = ["Sandbox", "LocalSandbox", "RestrictedSandbox", "SandboxResult", "SandboxStatus"]
