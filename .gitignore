@@ -55,3 +55,8 @@ node_modules/
 
 # pytest scratch dirs
 .pytest_tmp/
+
+# Stray nested checkouts (not submodules)
+/Vane/
+/agenticSeek/
+/ui-ux-pro-max-skill/
