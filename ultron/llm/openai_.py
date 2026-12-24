@@ -109,6 +109,13 @@ class OpenAIProvider(LLMProvider):
             payload["tool_choice"] = "auto"
 
         response = self._post_with_retry(payload)
+        if response.status_code == 400 and (
+            "tool_use_failed" in response.text or "failed_generation" in response.text
+        ):
+            # Groq returns 400 when the model itself wrote a malformed tool
+            # call; the same request usually succeeds on a second try.
+            logger.warning("Model produced an invalid tool call; retrying once")
+            response = self._post_with_retry(payload)
         if response.status_code == 413:
             raise ProviderError(
                 f"{self._base_url} rejected the request as too large (HTTP 413): "
@@ -119,7 +126,17 @@ class OpenAIProvider(LLMProvider):
                 model=self._model,
                 retryable=False,
             )
-        response.raise_for_status()
+        if response.status_code >= 400:
+            # Keep the provider's own explanation: a bare "400 Bad Request"
+            # hides the real cause (bad tool schema, invalid message, model
+            # name, failed tool call, ...).
+            detail = (response.text or "")[:500]
+            raise ProviderError(
+                f"{self._base_url} returned HTTP {response.status_code}: {detail}",
+                provider=self.name,
+                model=self._model,
+                retryable=response.status_code >= 500,
+            )
         return self._parse_response(response.json())
 
     def _post_with_retry(self, payload: dict[str, Any]) -> httpx.Response:

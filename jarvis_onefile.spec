@@ -43,6 +43,8 @@ a = Analysis(
     datas=[
         # Include the frontend files (index.html, css, js, vendor/three)
         (os.path.join(ROOT, "frontend"), "frontend"),
+        # Local voice worker: run by an external Python, so it ships as a file
+        (os.path.join(ROOT, "ultron", "voice_worker.py"), "ultron"),
     ],
     hiddenimports=hiddenimports,
     hookspath=[],

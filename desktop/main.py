@@ -108,6 +108,9 @@ class JarvisDesktop:
             # Start always-on wake-word listening if configured
             self._autostart_wake_word()
 
+            # Load the local voice now so the first reply is not delayed by it
+            self._warm_up_voice()
+
             # Send startup notification
             if self.config.show_notifications and self.notifications:
                 self.notifications.notify(
@@ -172,6 +175,15 @@ class JarvisDesktop:
                 logger.warning("Wake-word listener did not start")
         except Exception as exc:
             logger.warning("Could not start the wake-word listener: %s", exc)
+
+    def _warm_up_voice(self) -> None:
+        """Load the local speech models in the background."""
+        try:
+            from ultron.tools.voice import get_voice_engine
+
+            get_voice_engine().warm_up()
+        except Exception as exc:
+            logger.warning("Could not prepare the voice: %s", exc)
 
     def _sync_autostart_config(self) -> None:
         """Treat the real Startup folder as the source of truth.

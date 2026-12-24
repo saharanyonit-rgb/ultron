@@ -5,9 +5,12 @@ Uses NetworkSecurityGuard for consistent URL validation across the system.
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 import sys
 from typing import Any
+from urllib.parse import urlsplit
 
 from ultron.network_security import NetworkSecurityGuard
 from ultron.platform import is_windows
@@ -16,6 +19,10 @@ from ultron.tools.base import Tool
 
 # Module-level guard for URL validation (shared across instances)
 _default_guard = NetworkSecurityGuard()
+
+# A leading "name:" is a URL scheme unless what follows is a port number, so
+# "javascript:alert(1)" and "mailto:x" are schemes but "localhost:3000/x" is not.
+_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):(?!\d+(?:[/?#]|$))")
 
 
 class OpenUrl(Tool):
@@ -60,13 +67,23 @@ class OpenUrl(Tool):
 
         target_url = target_url.strip()
 
-        # Reject non-http/https schemes (file://, ftp://, javascript:, etc.)
-        if "://" in target_url and not target_url.startswith(("http://", "https://")):
-            scheme = target_url.split("://")[0]
+        # Reject non-http/https schemes (file://, ftp://, javascript:, mailto:, data:...).
+        # Schemes without "//" must be caught too, or "https://" gets prepended.
+        match = _SCHEME_RE.match(target_url)
+        if match and match.group(1).lower() not in ("http", "https"):
+            scheme = match.group(1)
             return {"error": f"Unsupported URL scheme '{scheme}': only http/https is allowed"}
 
-        if not target_url.startswith(("http://", "https://")):
+        if not match:
             target_url = "https://" + target_url
+
+        try:
+            parsed = urlsplit(target_url)
+            parsed.port  # noqa: B018 - raises ValueError for a malformed port
+        except ValueError as exc:
+            return {"error": f"Invalid URL {target_url!r}: {exc}"}
+        if not parsed.hostname:
+            return {"error": f"Invalid URL {target_url!r}: no host"}
 
         # Use NetworkSecurityGuard for consistent validation
         verdict = _default_guard.validate_url(target_url)
@@ -74,17 +91,20 @@ class OpenUrl(Tool):
             return {"error": f"URL blocked: {verdict.reason}"}
 
         if is_windows():
-            from ultron.tools._windows import ps_error, ps_ok, ps_quote, run_powershell
-
-            proc = run_powershell(f"Start-Process {ps_quote(target_url)}", timeout=30)
-            if not ps_ok(proc):
-                return {"error": f"failed to open URL: {ps_error(proc)}"}
+            # os.startfile hands the URL to the shell and returns at once.
+            # Start-Process via a piped PowerShell used to hang for 30 s and
+            # then raise when the browser was not already running, because
+            # the new browser process inherited the output pipe.
+            try:
+                os.startfile(target_url)  # type: ignore[attr-defined]
+            except OSError as exc:
+                return {"error": f"failed to open URL: {exc}"}
         else:
             # Linux/Android: use xdg-open or am
             try:
-                if sys.platform == "linux" and "/data/data/com.termux" in __import__(
-                    "os"
-                ).environ.get("PREFIX", ""):
+                if sys.platform == "linux" and "/data/data/com.termux" in os.environ.get(
+                    "PREFIX", ""
+                ):
                     subprocess.run(
                         ["am", "start", "-a", "android.intent.action.VIEW", "-d", target_url],
                         timeout=10,

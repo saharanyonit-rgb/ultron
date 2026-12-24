@@ -365,8 +365,9 @@ class PlaywrightBrowserSession(BrowserSession):
         self._running = False
 
     def start(self) -> None:
-        if self._running:
+        if self.is_running():
             return
+        self.stop()  # Clear a session whose window was closed or crashed.
         from playwright.sync_api import sync_playwright
 
         self._pw = sync_playwright().start()
@@ -415,10 +416,13 @@ class PlaywrightBrowserSession(BrowserSession):
             )
 
     def get_page(self) -> BrowserPage | None:
-        return self._page
+        return self._page if self.is_running() else None
 
     def is_running(self) -> bool:
-        return self._running
+        """Whether the browser is usable; false once the user closes its window."""
+        if not self._running or self._page is None:
+            return False
+        return self._browser.is_connected() and not self._page._page.is_closed()
 
 
 def create_default_session() -> BrowserSession:

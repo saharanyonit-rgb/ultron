@@ -62,10 +62,36 @@ def test_search_missing_directory_reports_error():
     assert "not found" in SearchFiles().run(directory="C:\\nope-ultron", pattern="*")["error"]
 
 
-def test_open_url_rejects_unsafe_scheme():
-    for bad in ("javascript:alert(1)", "file:///C:/Windows", "ftp://example.com"):
+def test_open_url_rejects_unsafe_scheme(monkeypatch):
+    # A rejected URL must never reach the launcher: fail loudly instead of
+    # opening a real browser window if validation regresses.
+    def _no_launch(*args, **kwargs):
+        raise AssertionError(f"launcher called for a URL that should be rejected: {args}")
+
+    monkeypatch.setattr("ultron.tools.urls.os.startfile", _no_launch, raising=False)
+    monkeypatch.setattr("ultron.tools.urls.subprocess.run", _no_launch)
+    for bad in (
+        "javascript:alert(1)",
+        "JavaScript:alert(1)",
+        "file:///C:/Windows",
+        "file:C:/Windows",
+        "ftp://example.com",
+        "mailto:someone@example.com",
+        "data:text/html,<b>x</b>",
+        "https://example.com:notaport",
+    ):
         result = OpenUrl().run(url=bad)
         assert "error" in result, f"{bad} must be rejected"
+
+
+def test_open_url_accepts_bare_host_with_port(monkeypatch):
+    launched = []
+    monkeypatch.setattr("ultron.tools.urls.is_windows", lambda: True)
+    monkeypatch.setattr("ultron.tools.urls.os.startfile", launched.append, raising=False)
+    monkeypatch.setattr("ultron.tools.urls._default_guard._check_private_ip", lambda domain: None)
+    result = OpenUrl().run(url="example.com:8443/path")
+    assert result == {"opened": "https://example.com:8443/path"}
+    assert launched == ["https://example.com:8443/path"]
 
 
 def test_open_app_unknown_name_errors_without_launching():

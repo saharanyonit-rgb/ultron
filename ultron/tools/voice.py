@@ -1,6 +1,7 @@
 """Voice Engine for JARVIS — cross-platform speech recognition and TTS.
 
 Supports:
+  - Local: Kokoro TTS + Whisper STT from the faceless-shorts skill (preferred)
   - Windows: pyttsx3 / Windows SAPI / Google TTS / ElevenLabs
   - Linux/Android: espeak / pico2wave / Google TTS / ElevenLabs
   - Browser-based: Web Speech API (via frontend)
@@ -10,9 +11,11 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import subprocess
 import tempfile
 import threading
+import wave
 from collections.abc import Callable
 from enum import StrEnum
 from typing import Any
@@ -24,6 +27,31 @@ from ultron.tools.base import Tool
 # only ever calls `run(**validated_kwargs)` — hence the `override` ignores.
 
 logger = logging.getLogger("ultron.tools.voice")
+
+DEFAULT_VOICE = "am_michael"
+
+
+def _setting(name: str, default: str = "") -> str:
+    """Read a voice setting from the environment, then .env."""
+    from ultron.config import load_dotenv
+
+    return (os.environ.get(name) or load_dotenv().get(name) or default).strip()
+
+
+def _voice_mode() -> str:
+    """`auto` (local, then cloud), `local` (never cloud) or `cloud` (skip local)."""
+    mode = _setting("JARVIS_VOICE_ENGINE", "auto").lower()
+    if mode not in ("auto", "local", "cloud"):
+        logger.warning("Unknown JARVIS_VOICE_ENGINE %r; using auto", mode)
+        return "auto"
+    return mode
+
+
+def _remove(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 class VoiceState(StrEnum):
@@ -46,6 +74,9 @@ class VoiceEngine:
         self._on_state_change: Callable[[VoiceState], None] | None = None
         self._interrupt_event = threading.Event()
         self._active_playback: subprocess.Popen | None = None
+        # One utterance at a time: overlapping replies queue instead of talking
+        # over each other.
+        self._speak_lock = threading.Lock()
 
     @property
     def state(self) -> VoiceState:
@@ -78,20 +109,132 @@ class VoiceEngine:
 
     def speak(self, text: str) -> dict[str, Any]:
         """Speak text aloud — tries platform-appropriate TTS engines."""
+        with self._speak_lock:
+            return self._speak(text)
+
+    def warm_up(self) -> None:
+        """Load the local voice models in the background, if they are in use."""
+        from ultron.local_voice import get_local_voice
+
+        local = get_local_voice()
+        if _voice_mode() == "cloud" or not local.available:
+            return
+
+        def _warm() -> None:
+            try:
+                local.warm_up()
+                logger.info("Local voice ready")
+            except Exception as exc:
+                logger.warning("Local voice could not start: %s", exc)
+
+        threading.Thread(target=_warm, daemon=True, name="jarvis-voice-warmup").start()
+
+    def _speak_local_ai(self, text: str) -> dict[str, Any]:
+        """Kokoro TTS. Plays each piece while the next one is being made."""
+        from ultron.local_voice import clean_for_speech, get_local_voice, split_for_speech
+
+        local = get_local_voice()
+        if not local.available:
+            return {"spoken": False, "error": "Local voice is not installed"}
+        pieces = split_for_speech(clean_for_speech(text))
+        if not pieces:
+            return {"spoken": False, "error": "Nothing to say"}
+
+        voice = _setting("JARVIS_VOICE", DEFAULT_VOICE)
+        try:
+            speed = min(2.0, max(0.5, float(_setting("JARVIS_VOICE_SPEED", "1.0"))))
+        except ValueError:
+            speed = 1.0
+
+        ready: queue.Queue[str | Exception | None] = queue.Queue()
+        done = threading.Event()
+
+        with tempfile.TemporaryDirectory(prefix="jarvis_tts_", ignore_cleanup_errors=True) as tmp:
+
+            def _produce() -> None:
+                try:
+                    for i, piece in enumerate(pieces):
+                        if done.is_set() or self._interrupt_event.is_set():
+                            break
+                        path = os.path.join(tmp, f"{i}.wav")
+                        local.synthesize(piece, path, voice, speed)
+                        ready.put(path)
+                    ready.put(None)
+                except Exception as exc:
+                    ready.put(exc)
+
+            producer = threading.Thread(target=_produce, daemon=True, name="jarvis-tts")
+            producer.start()
+            played = 0
+            result: dict[str, Any] = {
+                "spoken": True,
+                "text": text,
+                "engine": "kokoro",
+                "voice": voice,
+            }
+            while True:
+                if self._interrupt_event.is_set():
+                    result = {"spoken": False, "interrupted": True}
+                    break
+                try:
+                    item = ready.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    break
+                if isinstance(item, Exception):
+                    logger.warning("Local voice failed: %s", item)
+                    if played:  # Do not start over in another voice.
+                        result["incomplete"] = True
+                    else:
+                        result = {"spoken": False, "error": str(item)}
+                    break
+                if not self._play_audio(item):
+                    if self._interrupt_event.is_set():
+                        continue
+                    result = {"spoken": False, "error": "Audio playback failed"}
+                    break
+                played += 1
+            done.set()
+        return result
+
+    def _transcribe_local(self, audio: Any) -> str:
+        """Whisper transcription of a `speech_recognition` recording."""
+        from ultron.local_voice import get_local_voice
+
+        fd, path = tempfile.mkstemp(suffix=".wav", prefix="jarvis_stt_")
+        os.close(fd)
+        try:
+            with open(path, "wb") as f:
+                f.write(audio.get_wav_data(convert_rate=16000, convert_width=2))
+            return get_local_voice().transcribe(path)
+        finally:
+            _remove(path)
+
+    def _speak(self, text: str) -> dict[str, Any]:
         self._clear_interrupt()
         self._set_state(VoiceState.SPEAKING)
         try:
             from ultron.config import load_dotenv
 
             dotenv = load_dotenv()
+            mode = _voice_mode()
+
+            # 0. Local AI voice (free, private, natural)
+            if mode != "cloud":
+                result = self._speak_local_ai(text)
+                if result.get("spoken") or self._interrupt_event.is_set():
+                    self._set_state(VoiceState.IDLE)
+                    return result
+                logger.debug("Local voice not used: %s", result.get("error"))
 
             # 1. Try Google AI Studio TTS (free, high quality, cross-platform)
             google_key = os.environ.get("GEMINI_API_KEY", "").strip()
             if not google_key:
                 google_key = dotenv.get("GEMINI_API_KEY", "").strip()
-            if google_key:
+            if google_key and mode != "local":
                 result = self._speak_google_tts(text, google_key)
-                if result.get("spoken"):
+                if result.get("spoken") or self._interrupt_event.is_set():
                     self._set_state(VoiceState.IDLE)
                     return result
 
@@ -99,9 +242,9 @@ class VoiceEngine:
             eleven_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
             if not eleven_key:
                 eleven_key = dotenv.get("ELEVENLABS_API_KEY", "").strip()
-            if eleven_key:
+            if eleven_key and mode != "local":
                 result = self._speak_elevenlabs(text, eleven_key)
-                if result.get("spoken"):
+                if result.get("spoken") or self._interrupt_event.is_set():
                     self._set_state(VoiceState.IDLE)
                     return result
 
@@ -184,66 +327,78 @@ class VoiceEngine:
 
     def _speak_posix_local(self, text: str) -> dict[str, Any]:
         """Linux/Android local TTS: espeak, pico2wave, or termux-tts-speak."""
-        engines = [
-            (["termux-tts-speak", text], "termux_tts"),
-            (["espeak", text], "espeak"),
-            (["pico2wave", "-w", "/tmp/tts_out.wav", text], "pico2wave"),
-            (["festival", "--tts"], "festival"),
-        ]
+        # pico2wave needs an output file; /tmp does not exist on Termux, and a
+        # fixed name collides between concurrent calls, so use a fresh temp file.
+        fd, wav_path = tempfile.mkstemp(suffix=".wav", prefix="ultron_tts_")
+        os.close(fd)
+        try:
+            engines = [
+                (["termux-tts-speak", text], "termux_tts"),
+                (["espeak", text], "espeak"),
+                (["pico2wave", "-w", wav_path, text], "pico2wave"),
+                (["festival", "--tts"], "festival"),
+            ]
 
-        for cmd, engine_name in engines:
-            try:
-                if engine_name == "pico2wave":
-                    # pico2wave writes to a file, then we play it
-                    result = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        text=True,
-                        timeout=10,
-                    )
-                    if result.returncode == 0 and os.path.exists("/tmp/tts_out.wav"):
-                        self._play_audio_posix("/tmp/tts_out.wav")
-                        os.unlink("/tmp/tts_out.wav")
+            for cmd, engine_name in engines:
+                try:
+                    if engine_name == "pico2wave":
+                        # pico2wave writes to a file, then we play it
+                        result = subprocess.run(
+                            cmd,
+                            capture_output=True,
+                            text=True,
+                            timeout=10,
+                        )
+                        if result.returncode == 0 and os.path.getsize(wav_path) > 0:
+                            self._play_audio_posix(wav_path)
+                            self._set_state(VoiceState.IDLE)
+                            return {"spoken": True, "text": text, "engine": engine_name}
+                    elif engine_name == "festival":
+                        proc = subprocess.Popen(
+                            cmd,
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        proc.communicate(input=text.encode(), timeout=10)
                         self._set_state(VoiceState.IDLE)
                         return {"spoken": True, "text": text, "engine": engine_name}
-                elif engine_name == "festival":
-                    proc = subprocess.Popen(
-                        cmd,
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    proc.communicate(input=text.encode(), timeout=10)
-                    self._set_state(VoiceState.IDLE)
-                    return {"spoken": True, "text": text, "engine": engine_name}
-                else:
-                    proc = subprocess.Popen(
-                        cmd,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                    self._active_playback = proc
-                    while proc.poll() is None:
-                        if self._interrupt_event.is_set():
-                            proc.kill()
-                            self._active_playback = None
-                            self._set_state(VoiceState.IDLE)
-                            return {"spoken": False, "interrupted": True}
-                        try:
-                            proc.wait(timeout=0.1)
-                        except subprocess.TimeoutExpired:
-                            continue
-                    self._active_playback = None
-                    self._set_state(VoiceState.IDLE)
-                    return {"spoken": True, "text": text, "engine": engine_name}
-            except FileNotFoundError:
-                continue
-            except Exception as e:
-                logger.debug("%s failed: %s", engine_name, e)
-                continue
+                    else:
+                        proc = subprocess.Popen(
+                            cmd,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        self._active_playback = proc
+                        while proc.poll() is None:
+                            if self._interrupt_event.is_set():
+                                proc.kill()
+                                self._active_playback = None
+                                self._set_state(VoiceState.IDLE)
+                                return {"spoken": False, "interrupted": True}
+                            try:
+                                proc.wait(timeout=0.1)
+                            except subprocess.TimeoutExpired:
+                                continue
+                        self._active_playback = None
+                        self._set_state(VoiceState.IDLE)
+                        return {"spoken": True, "text": text, "engine": engine_name}
+                except FileNotFoundError:
+                    continue
+                except Exception as e:
+                    logger.debug("%s failed: %s", engine_name, e)
+                    continue
 
-        self._set_state(VoiceState.IDLE)
-        return {"spoken": False, "error": "No TTS engine available. Install espeak or termux-api."}
+            self._set_state(VoiceState.IDLE)
+            return {
+                "spoken": False,
+                "error": "No TTS engine available. Install espeak or termux-api.",
+            }
+        finally:
+            try:
+                os.unlink(wav_path)
+            except OSError:
+                pass
 
     def _play_audio_posix(self, path: str) -> None:
         """Play audio file on Linux/Android."""
@@ -275,15 +430,25 @@ class VoiceEngine:
                 continue
 
     def _play_audio(self, tmp_path: str, interrupt_check: Callable[[], bool] | None = None) -> bool:
-        """Play audio via Windows MediaPlayer with optional interrupt support."""
+        """Play an audio file. Returns True only if it played to the end."""
+        if self._interrupt_event.is_set():
+            return False
         if not is_windows():
             self._play_audio_posix(tmp_path)
             return not self._interrupt_event.is_set()
 
+        if tmp_path.lower().endswith(".wav"):
+            return self._play_wav_windows(tmp_path)
+
         escaped = tmp_path.replace("'", "''")
         script = (
-            f"$player = New-Object System.Media.MediaPlayer; "
-            f"$player.uri = [Uri]::new('{escaped}'); "
+            f"$ErrorActionPreference = 'Stop'; "
+            f"Add-Type -AssemblyName PresentationCore; "
+            f"$player = New-Object System.Windows.Media.MediaPlayer; "
+            f"$player.Open([Uri]::new('{escaped}')); "
+            f"$opened = (Get-Date).AddSeconds(10); "
+            f"while (-not $player.NaturalDuration.HasTimeSpan) "
+            f"{{ if ((Get-Date) -gt $opened) {{ exit 1 }}; Start-Sleep -Milliseconds 50 }}; "
             f"$player.Play(); "
             f"Start-Sleep -Milliseconds 500; "
             f"$deadline = (Get-Date).AddMinutes(5); "
@@ -311,11 +476,29 @@ class VoiceEngine:
                 except subprocess.TimeoutExpired:
                     continue
             self._active_playback = None
-            return True
+            return proc.returncode == 0
         except Exception as e:
             self._active_playback = None
             logger.warning("MediaPlayer playback failed: %s", e)
             return False
+
+    def _play_wav_windows(self, path: str) -> bool:
+        """Play a WAV in-process, which starts instantly and stops on interrupt."""
+        import winsound
+
+        try:
+            with wave.open(path, "rb") as f:
+                duration = f.getnframes() / f.getframerate()
+            winsound.PlaySound(
+                path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
+            )
+        except (OSError, EOFError, RuntimeError, wave.Error) as e:
+            logger.warning("WAV playback failed: %s", e)
+            return False
+        # Slack for the device to open and drain, so the last word is not cut.
+        finished = not self._interrupt_event.wait(duration + 0.15)
+        winsound.PlaySound(None, 0)
+        return finished
 
     def _speak_google_tts(self, text: str, api_key: str) -> dict[str, Any]:
         """Text-to-speech via Google AI Studio Gemini TTS (free tier)."""
@@ -359,8 +542,15 @@ class VoiceEngine:
                 return {"spoken": False, "error": "No audio data in Google TTS response"}
 
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-                f.write(audio_data)
                 tmp_path = f.name
+                if audio_data.startswith(b"RIFF"):
+                    f.write(audio_data)
+                else:  # Gemini returns bare 24 kHz mono 16-bit PCM, without a header.
+                    with wave.open(f, "wb") as wav:
+                        wav.setnchannels(1)
+                        wav.setsampwidth(2)
+                        wav.setframerate(24000)
+                        wav.writeframes(audio_data)
 
             if not self._play_audio(tmp_path):
                 try:
@@ -449,6 +639,31 @@ class VoiceEngine:
                 return {"text": "", "success": False, "error": f"No microphone available: {e}"}
 
             self._set_state(VoiceState.PROCESSING)
+
+            mode = _voice_mode()
+            if mode != "cloud":
+                from ultron.local_voice import get_local_voice
+
+                error = "Local speech recognition is not installed"
+                if get_local_voice().available:
+                    try:
+                        text = self._transcribe_local(audio)
+                        self._set_state(VoiceState.IDLE)
+                        if text:
+                            return {"text": text, "engine": "whisper", "success": True}
+                        return {
+                            "text": "",
+                            "success": False,
+                            "no_speech": True,
+                            "local_only": mode == "local",
+                            "error": "I didn't catch that — try again a little closer to the mic.",
+                        }
+                    except Exception as e:
+                        logger.warning("Local speech recognition failed: %s", e)
+                        error = f"Local speech recognition failed: {e}"
+                if mode == "local":  # Never send the recording to a cloud service.
+                    self._set_state(VoiceState.IDLE)
+                    return {"text": "", "success": False, "local_only": True, "error": error}
 
             try:
                 text = recognizer.recognize_google(audio)

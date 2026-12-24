@@ -9,6 +9,7 @@ import { on } from '../lib/bus.js';
 import * as api from '../lib/api.js';
 import * as log from '../core/activity-log.js';
 import * as toast from '../core/toast.js';
+import { isSessionActive } from './voice.js';
 import { flagModule, clearModuleFlag } from '../ui/dock.js';
 
 let activeRequest = null;
@@ -113,6 +114,10 @@ export function showPermissionPrompt(request) {
   node = build(request);
   document.body.append(node);
   node.querySelector('.btn-mini.primary')?.focus();
+  if (isSessionActive()) {
+    // The decision itself stays a click: a misheard word must not approve it.
+    api.speak('I need your approval on screen before I continue.').catch(() => {});
+  }
   log.push('warning', `Permission requested · ${request.tool} (${request.risk})`);
   toast.warning('PERMISSION REQUEST', String(request.tool));
   flagModule('armor', 'alert');

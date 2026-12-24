@@ -12,7 +12,7 @@ import { setCoreState, setTranscript } from '../ui/hud-core.js';
 import * as api from '../lib/api.js';
 import * as log from '../core/activity-log.js';
 import * as toast from '../core/toast.js';
-import { setVoiceReplyHandler, speak, isSessionActive } from './voice.js';
+import { setVoiceReplyHandler, speak, spokenPart, isSessionActive } from './voice.js';
 
 /* Rendering is delegated to the chat module view. */
 let render = () => {};
@@ -213,7 +213,7 @@ function wireEvents() {
     setCoreState('idle');
     resetPlan();
     toast.success('TASK COMPLETE', text.slice(0, 90));
-    speak(text);
+    speak(spokenPart(text));
   });
 
   on('sse:failed', (d) => {
@@ -224,6 +224,11 @@ function wireEvents() {
     setCoreState('error');
     resetPlan();
     toast.error('TASK FAILED', text.slice(0, 90));
+    if (isSessionActive()) {
+      // Asked by voice, so answer by voice; `speak` also ends the voice turn.
+      speak("Sorry, I couldn't finish that. The details are on your screen.");
+      return;
+    }
     setTimeout(() => setCoreState('idle'), 2600);
   });
 

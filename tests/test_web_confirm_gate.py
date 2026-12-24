@@ -359,7 +359,11 @@ class TestApiExecutePrompt:
 
     def _answer(self, srv, allow: bool, remember: bool = False):
         def run():
-            for _ in range(200):
+            # Poll for as long as the client waits (15s): on a slow machine the
+            # request can take several seconds to reach the gate, and giving up
+            # early leaves the prompt unanswered until the client times out.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
                 pending = srv._permission_manager.list_pending()
                 if pending:
                     srv._permission_manager.decide(

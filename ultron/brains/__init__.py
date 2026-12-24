@@ -32,6 +32,7 @@ from ultron.brains.capability_router import (
 )
 from ultron.brains.coding import CodeChange, CodingBrain, CodingResult
 from ultron.brains.computer import ComputerAction, ComputerBrain, ComputerResult
+from ultron.brains.fast import FastBrain, FastResult
 from ultron.brains.planning import ExecutionPlan, PlannedTask, PlanningBrain
 from ultron.brains.provider import BrainProviderFactory
 from ultron.brains.research import ResearchBrain, ResearchFinding, ResearchReport
@@ -65,6 +66,8 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "FastBrain",
+    "FastResult",
     "BrainProviderFactory",
     "BrainRouter",
     "BrainType",

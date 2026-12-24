@@ -188,60 +188,28 @@ class Orchestrator:
         return self._brain_orchestrator
 
     def _should_use_brain(self, user_request: str) -> bool:
-        """Determine if brain orchestration should be used for this request.
+        """Use the specialized brains for every request that is not plain conversation.
 
-        Uses brain routing when:
-        - BrainOrchestrator is available
-        - Request is complex (multi-step, planning keywords)
-        - Request matches specialized brain patterns (research, coding, computer)
+        The decision comes from the BrainRouter (the same classifier the brains
+        use), not from a fixed keyword list: the old list sent "open chrome" to
+        the brains but not "open notepad".
         """
-        if not self._brain_orchestrator:
+        if not self._brain_orchestrator or not user_request.strip():
             return False
-
-        text = user_request.lower().strip()
-
-        # Brain orchestration indicators
-        complex_indicators = [
-            " and then",
-            " first ",
-            " after that",
-            " next ",
-            " multiple ",
-            " steps",
-            " workflow",
-            " plan",
-            " research ",
-            " analyze",
-            " compare",
-        ]
-
-        specialized_indicators = [
-            "research",
-            "analyze",
-            "investigate",
-            "code",
-            "fix",
-            "bug",
-            "implement",
-            "refactor",
-            "open chrome",
-            "open app",
-            "browser",
-            "navigate",
-            "verify",
-            "check result",
-            "confirm",
-        ]
-
-        for indicator in complex_indicators:
-            if indicator in text:
-                return True
-
-        for indicator in specialized_indicators:
-            if indicator in text:
-                return True
-
-        return False
+        classify = getattr(self._brain_orchestrator, "classify", None)
+        try:
+            if callable(classify):
+                brain_type = classify(user_request)[0]
+            else:
+                router = getattr(self._brain_orchestrator, "_router", None)
+                if router is None:
+                    return True
+                decision = router.route(user_request)
+                brain_type = getattr(decision.brain_type, "value", decision.brain_type)
+        except Exception as exc:  # routing must never block a request
+            logger.warning("Brain routing failed, using brains anyway: %s", exc)
+            return True
+        return bool(brain_type != "fast")
 
     def _is_shutdown_request(self, user_request: str) -> bool:
         """Check if the user request is a Windows shutdown intent."""
@@ -377,7 +345,9 @@ class Orchestrator:
             events=self._events,
         )
 
-    def execute_goal(self, user_request: str) -> OrchestratorResult:
+    def execute_goal(
+        self, user_request: str, conversation: str | None = None
+    ) -> OrchestratorResult:
         """Execute a user request as an autonomous goal.
 
         Full lifecycle: goal → plan → execute → verify → respond.
@@ -393,7 +363,7 @@ class Orchestrator:
         try:
             # Check if we should use brain orchestration for this request
             if self._should_use_brain(user_request):
-                return self._execute_via_brain(user_request)
+                return self._execute_via_brain(user_request, conversation)
 
             goal = self._create_goal(user_request)
             if goal.status == GoalStatus.BLOCKED:
@@ -430,7 +400,9 @@ class Orchestrator:
                 events=self._events,
             )
 
-    def _execute_via_brain(self, user_request: str) -> OrchestratorResult:
+    def _execute_via_brain(
+        self, user_request: str, conversation: str | None = None
+    ) -> OrchestratorResult:
         """Execute a request via BrainOrchestrator for specialized processing.
 
         This path is used for complex/specialized requests that benefit from
@@ -443,7 +415,7 @@ class Orchestrator:
         try:
             brain_context = BrainContext(
                 goal=user_request,
-                metadata={"source": "orchestrator"},
+                metadata={"source": "orchestrator", "conversation": conversation or ""},
             )
 
             # Emit brain routing event
@@ -468,9 +440,11 @@ class Orchestrator:
 
                 goal_result = self._response_engine.generate(goal, TaskGraph())
 
-                # Update with brain output
+                # The user gets the brain's written answer, not a raw dict dump.
                 goal_result.summary = (
-                    str(result.output)[:1000] if result.output else "Brain execution completed"
+                    getattr(result, "answer", "")
+                    or (str(result.output)[:1000] if result.output else "")
+                    or "Done."
                 )
 
                 return OrchestratorResult(
@@ -488,7 +462,9 @@ class Orchestrator:
                 )
 
                 goal_result = self._response_engine.generate(goal, TaskGraph())
-                goal_result.summary = result.error or "Brain execution failed"
+                goal_result.summary = (
+                    getattr(result, "answer", "") or result.error or "Brain execution failed"
+                )
 
                 return OrchestratorResult(
                     goal_result=goal_result,

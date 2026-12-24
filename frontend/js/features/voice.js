@@ -142,8 +142,9 @@ async function startListening() {
 
   if (!transcribed) {
     const reason = (result && result.error) || 'Backend voice engine returned no audio';
-    const fellBack = startBrowserFallback();
-    if (fellBack) return;
+    // `local_only`: the user keeps voice on this machine, and browser speech
+    // recognition may send audio to a cloud service.
+    if (!result?.local_only && startBrowserFallback()) return;
     sessionActive = false;
     setCoreState('error');
     setTranscript(reason);
@@ -297,6 +298,18 @@ async function deliver(text) {
   } catch (err) {
     log.push('error', `Voice command failed: ${err.message}`);
   }
+}
+
+/**
+ * The part of a reply worth saying: a person summarises a long answer rather
+ * than reading the whole screen aloud.
+ */
+export function spokenPart(text, max = 500) {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '), head.lastIndexOf('\n'));
+  const cut = end > 80 ? head.slice(0, end + 1) : head.slice(0, head.lastIndexOf(' '));
+  return `${cut.trim()}\nThe rest is on your screen.`;
 }
 
 export async function speak(text) {

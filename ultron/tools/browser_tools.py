@@ -10,7 +10,11 @@ several disconnected instances.
 
 from __future__ import annotations
 
+import functools
+import threading
 import urllib.parse
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ultron.browser import BrowserAction, BrowserPage, BrowserResult, BrowserTool
@@ -19,6 +23,23 @@ from ultron.risk import RiskLevel
 from ultron.tools.base import Tool
 
 _shared_browser: BrowserTool | None = None
+
+# Playwright's sync API works only on the thread that started it, while goals
+# run on a pool of threads. Every browser tool therefore runs here.
+_BROWSER_THREAD = "jarvis-browser"
+_browser_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=_BROWSER_THREAD)
+
+
+def on_browser_thread(run: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """Run a browser tool on the single thread that owns the browser."""
+
+    @functools.wraps(run)
+    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        if threading.current_thread().name.startswith(_BROWSER_THREAD):
+            return run(*args, **kwargs)
+        return _browser_executor.submit(run, *args, **kwargs).result()
+
+    return wrapper
 
 
 def get_shared_browser() -> BrowserTool:
@@ -61,6 +82,7 @@ class NavigateUrl(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, url: str = "", **kwargs: Any) -> dict[str, Any]:
         target_url = url or kwargs.get("link") or kwargs.get("uri") or kwargs.get("target") or ""
         if target_url and not target_url.startswith(("http://", "https://")):
@@ -98,6 +120,7 @@ class ReadPage(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, **_: Any) -> dict[str, Any]:
         result = self._browser.read_page()
         return result.to_dict()
@@ -128,6 +151,7 @@ class ClickElement(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, selector: str = "", **kwargs: Any) -> dict[str, Any]:
         target_selector = (
             selector or kwargs.get("element") or kwargs.get("target") or kwargs.get("query") or ""
@@ -162,6 +186,7 @@ class FillFormField(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, selector: str = "", value: str = "", **kwargs: Any) -> dict[str, Any]:
         target_selector = (
             selector or kwargs.get("element") or kwargs.get("field") or kwargs.get("query") or ""
@@ -196,6 +221,7 @@ class TakeBrowserScreenshot(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, **_: Any) -> dict[str, Any]:
         result = self._browser.take_screenshot()
         return result.to_dict()
@@ -228,6 +254,7 @@ class ScrollPage(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, direction: str = "down", amount: int = 500, **kwargs: Any) -> dict[str, Any]:
         direction = direction or kwargs.get("dir") or "down"
         amount = amount or kwargs.get("pixels") or 500
@@ -270,6 +297,7 @@ class PressKey(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, key: str = "", **kwargs: Any) -> dict[str, Any]:
         key = key or kwargs.get("key_name") or ""
         if not key:
@@ -313,6 +341,7 @@ class TypeText(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, text: str = "", delay: int = 0, **kwargs: Any) -> dict[str, Any]:
         text = text or kwargs.get("content") or ""
         delay = delay or kwargs.get("delay_ms") or 0
@@ -353,6 +382,7 @@ class HoverElement(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, selector: str = "", **kwargs: Any) -> dict[str, Any]:
         selector = selector or kwargs.get("element") or ""
         if not selector:
@@ -377,7 +407,10 @@ class WaitForElement(Tool):
         "type": "object",
         "properties": {
             "selector": {"type": "string", "description": "CSS selector to wait for"},
-            "timeout": {"type": "integer", "description": "Timeout in ms (default 10000)"},
+            "timeout": {
+                "type": "integer",
+                "description": "Timeout in ms (default 10000); values under 100 are read as seconds",
+            },
         },
     }
     output_schema = {
@@ -392,9 +425,13 @@ class WaitForElement(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, selector: str = "", timeout: int = 10000, **kwargs: Any) -> dict[str, Any]:
         selector = selector or kwargs.get("element") or ""
         timeout = timeout or kwargs.get("timeout_ms") or 10000
+        if 0 < int(timeout) < 100:
+            # Models often pass seconds ("10"); 10 ms always times out.
+            timeout = int(timeout) * 1000
         if not selector:
             return {"error": "Missing 'selector' parameter"}
         page = self._browser.session.get_page()
@@ -430,6 +467,7 @@ class GetPageLinks(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, **_: Any) -> dict[str, Any]:
         page = self._browser.session.get_page()
         if page is None:
@@ -518,6 +556,7 @@ class PlaySongTool(Tool):
     def __init__(self, browser_tool: BrowserTool | None = None) -> None:
         self._browser = browser_tool or get_shared_browser()
 
+    @on_browser_thread
     def run(self, song: str = "", **kwargs: Any) -> dict[str, Any]:
         song = song or kwargs.get("title") or kwargs.get("query") or kwargs.get("name") or ""
         if not song:

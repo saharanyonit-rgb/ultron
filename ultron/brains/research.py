@@ -20,22 +20,22 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ultron.agents import AgentCapability, AgentSpec, BaseAgent
-from ultron.llm.base import LLMProvider, ToolResult
+from ultron.brains._loop import ToolStep, run_tool_loop
+from ultron.llm.base import LLMProvider
 from ultron.tools import Tool
 
 logger = logging.getLogger("ultron.brains.research")
 
 RESEARCH_SYSTEM_PROMPT = """You are the Research Brain for JARVIS. Your role is to gather information, analyze sources, and provide structured findings.
 
-You have access to research tools: read_file, search_files, open_url, get_system_info
+Given a question, you should:
+1. Use the tools to gather real information (fetch_webpage reads a web page; files, notes and memory tools read local data)
+2. Compare what the sources say
+3. Answer in clear plain text, citing the sources (URL or file) you actually read
 
-Given a research question, you should:
-1. Use available tools to gather information
-2. Collect sources and evidence
-3. Analyze and compare information
-4. Provide structured findings with sources
-
-Always cite your sources when providing factual information."""
+Rules:
+- Never invent sources, numbers or quotes. If a tool failed, say so.
+- If you can answer reliably from general knowledge, you may answer directly and say it is from general knowledge."""
 
 
 @dataclass
@@ -64,6 +64,8 @@ class ResearchReport:
     findings: list[ResearchFinding]
     summary: str = ""
     sources: list[str] = field(default_factory=list)
+    answer: str = ""
+    steps: list[ToolStep] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,11 +73,41 @@ class ResearchReport:
             "findings": [f.to_dict() for f in self.findings],
             "summary": self.summary,
             "sources": self.sources,
+            "answer": self.answer,
+            "steps": [s.to_dict() for s in self.steps],
         }
+
+
+RESEARCH_TOOLS = [
+    "fetch_webpage",
+    "navigate_url",
+    "read_page",
+    "get_page_links",
+    "fetch_json",
+    "parse_html",
+    "extract_tables",
+    "read_file",
+    "search_files",
+    "read_file_full",
+    "list_directory_full",
+    "search_files_full",
+    "parse_csv",
+    "summarize_csv",
+    "query_json",
+    "recall",
+    "list_memories",
+    "search_notes",
+    "list_notes",
+    "github_search",
+    "get_system_info",
+    "get_current_time",
+]
 
 
 class ResearchBrain(BaseAgent):
     """Specialized agent for research and information gathering."""
+
+    system_prompt = RESEARCH_SYSTEM_PROMPT
 
     def __init__(
         self,
@@ -88,91 +120,46 @@ class ResearchBrain(BaseAgent):
             name="research",
             description="Information gathering, source analysis, evidence collection",
             capabilities=[AgentCapability.RESEARCH],
-            allowed_tools=["read_file", "search_files", "open_url", "get_system_info"],
+            allowed_tools=RESEARCH_TOOLS,
             max_iterations=max_iterations,
         )
         super().__init__(provider, tools, spec)
         self._tool_executor = tool_executor
 
     def research(self, user_text: str, context: dict[str, Any] | None = None) -> ResearchReport:
-        """Conduct research and produce a structured report.
-
-        Args:
-            user_text: The research question
-            context: Optional context
-
-        Returns:
-            ResearchReport with findings
-        """
-        available_tools = self._get_tools()
-        tool_specs = [t.spec for t in available_tools]
-        tool_names = {t.name for t in available_tools}
-
-        findings: list[ResearchFinding] = []
-
-        for iteration in range(self._spec.max_iterations):
-            result = self._provider.complete(
-                user_text if iteration == 0 else None,
-                tool_specs,
+        """Gather information with tools and return the model's answer plus evidence."""
+        loop = run_tool_loop(
+            self._provider,
+            user_text,
+            self._get_tools(),
+            tool_executor=self._tool_executor,
+            max_iterations=self._spec.max_iterations,
+        )
+        findings = [
+            ResearchFinding(
+                content=str(step.output)[:2000] if step.ok else f"Error: {step.error}",
+                source=step.tool,
+                source_type=self._infer_source_type(step.tool, step.output) if step.ok else "error",
+                confidence=0.8 if step.ok else 0.0,
             )
-
-            if not result.tool_calls:
-                break
-
-            tool_results = []
-            for call in result.tool_calls:
-                if call.name in tool_names:
-                    try:
-                        if self._tool_executor is not None:
-                            exec_result = self._tool_executor.execute(call.name, call.arguments)
-                            output = exec_result.output
-                            if exec_result.error:
-                                output = {"error": exec_result.error}
-                        else:
-                            tool_map = {t.name: t for t in available_tools}
-                            output = tool_map[call.name].run(**call.arguments)
-                        source_type = self._infer_source_type(call.name, output)
-                        finding = ResearchFinding(
-                            content=str(output)[:2000],
-                            source=call.name,
-                            source_type=source_type,
-                            confidence=0.8,
-                        )
-                        findings.append(finding)
-                    except Exception as exc:
-                        logger.error("ResearchBrain tool %s failed: %s", call.name, exc)
-                        finding = ResearchFinding(
-                            content=f"Error: {exc}",
-                            source=call.name,
-                            source_type="error",
-                            confidence=0.0,
-                        )
-                        findings.append(finding)
-                        output = str(exc)
-                else:
-                    output = f"Tool not available: {call.name}"
-
-                output_str = output if isinstance(output, str) else str(output)
-                tool_results.append(ToolResult(call=call, output=output_str))
-
-            self._provider.feed_tool_results(tool_results)
-
-        summary = self._generate_summary(findings)
-        sources = list({f.source for f in findings if f.source not in ("error", "unknown")})
-
+            for step in loop.steps
+        ]
+        sources = sorted({f.source for f in findings if f.source_type != "error"})
         return ResearchReport(
             question=user_text,
             findings=findings,
-            summary=summary,
+            summary=self._generate_summary(findings),
             sources=sources,
+            answer=loop.answer,
+            steps=loop.steps,
         )
 
     def _infer_source_type(self, tool_name: str, output: Any) -> str:
-        if "file" in tool_name:
+        if "file" in tool_name or "directory" in tool_name or "csv" in tool_name:
             return "file"
-        if "search" in tool_name or "url" in tool_name or "web" in tool_name:
+        if any(k in tool_name for k in ("search", "url", "web", "page", "fetch", "html", "links")):
             return "web"
-        if "system" in tool_name:
+        if "system" in tool_name or "time" in tool_name:
             return "system"
         return "unknown"
 

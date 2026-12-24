@@ -119,15 +119,21 @@ class BrainProviderFactory:
         model: str,
         temperature: float,
         system_prompt: str | None,
-    ) -> OpenRouterProvider:
+    ) -> OpenAIProvider:
+        """NVIDIA's API is OpenAI-compatible (integrate.api.nvidia.com/v1).
+
+        This used to build an OpenRouterProvider, so every NVIDIA brain sent
+        the NVIDIA key to openrouter.ai and failed with 401.
+        """
         api_key = self._llm_config.nvidia_api_key
         if not api_key:
             raise ValueError("ULTRON_NVIDIA_API_KEY is not configured")
-        return OpenRouterProvider(
+        return OpenAIProvider(
             api_key=api_key,
             model=model,
             system_prompt=system_prompt,
             temperature=temperature,
+            base_url="https://integrate.api.nvidia.com/v1",
         )
 
     def _create_anthropic_provider(
@@ -135,11 +141,14 @@ class BrainProviderFactory:
         model: str,
         temperature: float,
         system_prompt: str | None,
-    ) -> OpenRouterProvider:
+    ) -> LLMProvider:
+        """Anthropic's own API (this also used to go to OpenRouter by mistake)."""
+        from ultron.llm.anthropic import AnthropicProvider
+
         api_key = self._llm_config.anthropic_api_key
         if not api_key:
             raise ValueError("ANTHROPIC_API_KEY is not configured")
-        return OpenRouterProvider(
+        return AnthropicProvider(
             api_key=api_key,
             model=model,
             system_prompt=system_prompt,

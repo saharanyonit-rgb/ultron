@@ -13,7 +13,9 @@ drive the desktop, these inspect and manage it.
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,17 @@ _UNSUPPORTED = {
     "error": "Windows desktop tools are only available on Windows",
     "platform": sys.platform,
 }
+
+
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("'", "&apos;")
+        .replace('"', "&quot;")
+    )
+
 
 if not is_windows():
 
@@ -461,20 +474,36 @@ else:
             body = unb64(b64(message))  # round-trip validates/encodes cleanly
             if not body:
                 return {"error": "message must not be empty"}
-            script = (
-                "Import-Module BurntToast -ErrorAction SilentlyContinue; "
-                f"if (Get-Command New-BurntToastNotification -ErrorAction SilentlyContinue) {{ "
-                f"New-BurntToastNotification -Text {ps_quote(title)}, {ps_quote(body)}; "
-                "'toast' } else { "
-                "Add-Type -AssemblyName System.Windows.Forms; "
-                f"[System.Windows.Forms.MessageBox]::Show({ps_quote(body)}, "
-                f"{ps_quote(title)}); 'messagebox' }}"
+            # A real, non-blocking Windows toast through the built-in WinRT API.
+            # The old fallback was a modal MessageBox in a hidden PowerShell: it
+            # blocked the assistant until someone clicked OK, then crashed with
+            # an unhandled TimeoutExpired after 40 s.
+            xml = (
+                "<toast><visual><binding template='ToastGeneric'>"
+                f"<text>{_xml_escape(title or 'JARVIS')}</text>"
+                f"<text>{_xml_escape(body)}</text>"
+                "</binding></visual></toast>"
             )
-            proc = run_powershell(script, timeout=40)
-            if not ps_ok(proc):
+            script = (
+                "$ErrorActionPreference = 'Stop'; "
+                "[void][Windows.UI.Notifications.ToastNotificationManager, "
+                "Windows.UI.Notifications, ContentType = WindowsRuntime]; "
+                "[void][Windows.Data.Xml.Dom.XmlDocument, "
+                "Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; "
+                "$x = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+                f"$x.LoadXml({ps_quote(xml)}); "
+                "$t = [Windows.UI.Notifications.ToastNotification]::new($x); "
+                "$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; "
+                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show($t); "
+                "'toast'"
+            )
+            try:
+                proc = run_powershell(script, timeout=20)
+            except subprocess.TimeoutExpired:
+                return {"error": "showing the notification timed out"}
+            if not ps_ok(proc) or (proc.stderr or "").strip():
                 return {"error": f"could not show notification: {ps_error(proc)}"}
-            method = proc.stdout.strip().lower()
-            return {"shown": True, "method": method or "messagebox"}
+            return {"shown": True, "method": "toast"}
 
     class OpenWindowsTool(Tool):
         name = "open_windows_tool"
@@ -552,6 +581,54 @@ else:
                 return {"error": f"could not open {key}: {ps_error(proc)}"}
             return {"opened": method}
 
+    # Master volume through the Windows Core Audio API (IAudioEndpointVolume).
+    # The previous code imported waveOutSetVolume from user32.dll (it lives in
+    # winmm.dll and only changes one app's wave volume), so it never changed
+    # the system volume while still reporting success.
+    _CORE_AUDIO_CS = r"""
+using System;
+using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+    int f(); int g(); int h(); int i();
+    int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+    int j();
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int k(); int l(); int m(); int n();
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+    int GetMute(out bool pbMute);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+    int Activate(ref Guid id, int clsCtx, int activationParams, out IAudioEndpointVolume aev);
+}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+    int f();
+    int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice endpoint);
+}
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorComObject { }
+public class Audio {
+    static IAudioEndpointVolume Vol() {
+        var enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
+        IMMDevice dev = null;
+        Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 1, out dev));
+        IAudioEndpointVolume epv = null;
+        var epvid = typeof(IAudioEndpointVolume).GUID;
+        Marshal.ThrowExceptionForHR(dev.Activate(ref epvid, 23, 0, out epv));
+        return epv;
+    }
+    public static float Volume {
+        get { float v = -1; Marshal.ThrowExceptionForHR(Vol().GetMasterVolumeLevelScalar(out v)); return v; }
+        set { Marshal.ThrowExceptionForHR(Vol().SetMasterVolumeLevelScalar(value, Guid.Empty)); }
+    }
+    public static bool Mute {
+        get { bool m = false; Marshal.ThrowExceptionForHR(Vol().GetMute(out m)); return m; }
+        set { Marshal.ThrowExceptionForHR(Vol().SetMute(value, Guid.Empty)); }
+    }
+}
+"""
+
     class SetSystemVolume(Tool):
         name = "set_system_volume"
         risk = RiskLevel.LOW
@@ -598,42 +675,46 @@ else:
             if mute is None and level is None and adjust is None:
                 return {"error": "provide one of level, adjust or mute"}
 
-            def _volume_query() -> tuple[int, bool]:
-                script = (
-                    'Add-Type -Namespace U -Name A -MemberDefinition \'[DllImport("user32.dll")] '
-                    "public static extern int waveOutGetVolume(IntPtr h, out int v);'; "
-                    "$v=0; [void][U.A]::waveOutGetVolume([IntPtr]::Zero,[ref]$v); "
-                    "Write-Output $v"
+            target_level = None if level is None else max(0, min(int(level), 100))
+            if target_level is not None:
+                op = f"[Audio]::Volume = {target_level / 100.0}; " + (
+                    "[Audio]::Mute = $false; " if target_level > 0 else ""
                 )
-                proc = run_powershell(script, timeout=25)
-                if not ps_ok(proc):
-                    return 0, False
-                try:
-                    raw = int((proc.stdout or "0").strip() or 0)
-                except ValueError:
-                    return 0, False
-                return int(raw / 65535 * 100), bool(raw & 0x8000)
-
-            current_raw, muted = _volume_query()
-            current = current_raw if current_raw is not None else 50
-
-            if mute is not None:
-                target = 0 if mute else (current or 50)
-            elif level is not None:
-                target = max(0, min(int(level), 100))
+            elif adjust is not None:
+                op = (
+                    f"$t = [math]::Max(0, [math]::Min(100, $before + ({int(adjust)}))); "
+                    "[Audio]::Volume = $t / 100.0; if ($t -gt 0) { [Audio]::Mute = $false }; "
+                )
             else:
-                target = max(0, min(int(current) + int(adjust or 0), 100))
-
+                op = f"[Audio]::Mute = ${'true' if mute else 'false'}; "
             script = (
-                'Add-Type -Namespace U -Name B -MemberDefinition \'[DllImport("user32.dll")] '
-                "public static extern int waveOutSetVolume(IntPtr h, int v);'; "
-                f"[void][U.B]::waveOutSetVolume([IntPtr]::Zero,{int(target / 100 * 65535)}); "
-                "Write-Output 'ok'"
+                "$ErrorActionPreference = 'Stop'\n"
+                f"Add-Type -TypeDefinition @'\n{_CORE_AUDIO_CS}\n'@\n"
+                "$before = [int][math]::Round([Audio]::Volume * 100); $bm = [Audio]::Mute\n"
+                f"{op}\n"
+                "$after = [int][math]::Round([Audio]::Volume * 100); $am = [Audio]::Mute\n"
+                "Write-Output (@{before=$before; before_muted=$bm; level=$after; muted=$am}"
+                " | ConvertTo-Json -Compress)"
             )
-            proc = run_powershell(script, timeout=25)
-            if not ps_ok(proc):
+            proc = run_powershell(script, timeout=30)
+            if not ps_ok(proc) or (proc.stderr or "").strip():
                 return {"error": f"could not set volume: {ps_error(proc)}"}
-            return {"level": target, "muted": target == 0, "previous_level": current}
+            try:
+                data = json.loads((proc.stdout or "").strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                return {"error": f"could not read volume after change: {proc.stdout!r}"}
+            result: dict[str, Any] = {
+                "level": int(data["level"]),
+                "muted": bool(data["muted"]),
+                "previous_level": int(data["before"]),
+                "previous_muted": bool(data["before_muted"]),
+            }
+            # Read-back check: report failure if the device did not change.
+            if target_level is not None and abs(result["level"] - target_level) > 1:
+                result["error"] = f"volume is {result['level']}%, not the requested {target_level}%"
+            if mute is not None and level is None and adjust is None and result["muted"] != mute:
+                result["error"] = "mute state did not change"
+            return result
 
     def get_tools() -> list[Tool]:
         return [

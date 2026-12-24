@@ -16,6 +16,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger("jarvis.desktop.server")
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    """Read a true/false environment switch (unset = default)."""
+    import os
+
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() not in ("0", "false", "no", "off")
+
+
 class InProcessBackend:
     """Runs the ULTRON backend in the same process as the desktop shell."""
 
@@ -110,7 +120,7 @@ class InProcessBackend:
         from ultron.memory.semantic import SemanticMemory
         from ultron.services import get_memory_service
 
-        if str(config.memory_file):
+        if config.memory_enabled:  # ULTRON_MEMORY_ENABLED=false keeps turns in RAM only
             memory: Memory = SemanticMemory(config.memory_file)
         else:
             memory = Memory()
@@ -152,6 +162,7 @@ class InProcessBackend:
             event_handler=None,
             max_agent_transitions=10,
             max_retries=3,
+            llm_routing=_env_flag("ULTRON_LLM_ROUTING", True),
         )
 
         autonomous_executor = AutonomousExecutor(

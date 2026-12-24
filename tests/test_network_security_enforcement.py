@@ -183,12 +183,17 @@ class TestBrowserToolRegistration:
         assert "error" in result
         assert "blocked" in result["error"].lower() or "private" in result["error"].lower()
 
-    def test_open_url_allows_valid(self):
-        tool = OpenUrl()
-        # This should pass validation (may fail at actual open)
-        result = tool.run(url="https://example.com")
-        # Either opened successfully or failed at OS level, not validation
-        assert "blocked" not in str(result).lower()
+    def test_open_url_allows_valid(self, monkeypatch):
+        # Never open a real browser from the test suite.
+        launched: list[str] = []
+        monkeypatch.setattr("ultron.tools.urls.is_windows", lambda: True)
+        monkeypatch.setattr("ultron.tools.urls.os.startfile", launched.append, raising=False)
+        monkeypatch.setattr(
+            "ultron.tools.urls._default_guard._check_private_ip", lambda domain: None
+        )
+        result = OpenUrl().run(url="https://example.com")
+        assert result == {"opened": "https://example.com"}
+        assert launched == ["https://example.com"]
 
 
 # ═══════════════════════════════════════════════════════════════════

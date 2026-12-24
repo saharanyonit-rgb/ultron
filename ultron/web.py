@@ -1462,7 +1462,11 @@ class JarvisAPI(ThreadedHTTPServer):
 
         # A user message is conversational by default. Autonomous planning
         # is opt-in; otherwise simple chat such as "hi" must reach the LLM.
-        if self._brain and data.get("mode") != "goal":
+        if (
+            self._brain
+            and data.get("mode") != "goal"
+            and not self._wants_brains(data["description"])
+        ):
             self._execute_goal_async(goal_id, data["description"])
         elif self._orchestrator:
             self._execute_via_orchestrator(goal_id, data["description"])
@@ -1470,6 +1474,51 @@ class JarvisAPI(ThreadedHTTPServer):
             self._execute_goal_async(goal_id, data["description"])
 
         return goal
+
+    def _wants_brains(self, description: str) -> bool:
+        """True when a chat message is a task the specialized brains should handle.
+
+        Conversation stays with the chat agent; anything the BrainRouter
+        classifies as research, coding, computer control or a multi-step plan
+        goes through the brain pipeline (plan, act, verify). Set
+        ULTRON_USE_BRAINS=false to keep every chat message on the chat agent.
+        """
+        if os.environ.get("ULTRON_USE_BRAINS", "true").strip().lower() in (
+            "0",
+            "false",
+            "no",
+            "off",
+        ):
+            return False
+        decide = getattr(self._orchestrator, "_should_use_brain", None)
+        if decide is None:
+            return False
+        try:
+            # Only a real True counts (a mocked orchestrator returns a Mock).
+            return decide(description) is True
+        except Exception as exc:
+            logger.warning("Brain routing check failed: %s", exc)
+            return False
+
+    def _recent_conversation(self, limit: int = 8) -> str:
+        memory = self._memory
+        if memory is None or not hasattr(memory, "all"):
+            return ""
+        try:
+            turns = memory.all()[-limit:]
+        except Exception:
+            return ""
+        return "\n".join(f"{t.role}: {str(t.content)[:500]}" for t in turns if t.content)
+
+    def _remember_turn(self, user_text: str, reply: str) -> None:
+        memory = self._memory
+        if memory is None or not hasattr(memory, "add"):
+            return
+        try:
+            memory.add("user", user_text)
+            memory.add("assistant", reply)
+        except Exception as exc:
+            logger.warning("Could not save the turn to memory: %s", exc)
 
     def _execute_via_orchestrator(self, goal_id: str, description: str) -> None:
         """Execute a goal through the Phase 5 Orchestrator in a background thread."""
@@ -1483,13 +1532,20 @@ class JarvisAPI(ThreadedHTTPServer):
                 if goal:
                     goal["status"] = "planning"
 
-                result = self._orchestrator.execute_goal(description)
+                conversation = self._recent_conversation()
+                try:
+                    result = self._orchestrator.execute_goal(
+                        description, conversation=conversation or None
+                    )
+                except TypeError:  # orchestrators without the conversation argument
+                    result = self._orchestrator.execute_goal(description)
 
                 goal = self._goals.get(goal_id)
                 if not goal:
                     return
 
                 gr = result.goal_result
+                self._remember_turn(description, gr.summary)
                 if gr.outcome.value in ("success",):
                     goal["status"] = "completed"
                     goal["response"] = gr.summary

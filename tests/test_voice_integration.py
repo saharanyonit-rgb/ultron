@@ -56,8 +56,13 @@ def _fresh_engine():
 
 
 @pytest.fixture(autouse=True)
-def _reset_global_engine():
-    """Reset the module-level voice engine singleton before each test."""
+def _reset_global_engine(monkeypatch):
+    """Reset the module-level voice engine singleton before each test.
+
+    The local voice is covered by test_local_voice.py; switching it off here
+    keeps these tests the same on machines that have it installed.
+    """
+    monkeypatch.setenv("JARVIS_VOICE_ENGINE", "cloud")
     import ultron.tools.voice as voice_mod
     old = voice_mod._voice_engine
     voice_mod._voice_engine = None

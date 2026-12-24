@@ -92,9 +92,9 @@ export const executeCommand = (command, timeout = 60) =>
   post('/api/execute', { command, timeout }, { timeout: (timeout + 10) * 1000 });
 
 /* ── Voice pipeline ──────────────────────────────────────────────── */
-export const speak = (text) => post('/api/voice/speak', { text }, { timeout: 60000 });
+export const speak = (text) => post('/api/voice/speak', { text }, { timeout: 600000 });
 export const listen = (timeout = 10) =>
-  post('/api/voice/listen', { timeout }, { timeout: (timeout + 25) * 1000 });
+  post('/api/voice/listen', { timeout }, { timeout: (timeout + 60) * 1000 });
 export const interruptVoice = () => post('/api/voice/interrupt', {});
 
 /* ── Vision ──────────────────────────────────────────────────────── */

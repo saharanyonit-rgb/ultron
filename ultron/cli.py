@@ -19,7 +19,7 @@ from ultron.actions.permissions import (
     web_confirmations_enabled,
 )
 from ultron.audit import AuditLogger
-from ultron.config import ConfigError, load_config
+from ultron.config import SUPPORTED_PROVIDERS, ConfigError, load_config
 from ultron.core.agent import Agent
 from ultron.core.brain import Brain, ResponseStatus
 from ultron.llm import build_provider
@@ -76,6 +76,16 @@ Tips:
 """
 
 logger = get_logger("ultron.cli")
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    """Read a true/false environment switch (unset = default)."""
+    import os
+
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() not in ("0", "false", "no", "off")
 
 
 class Cli:
@@ -256,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quiet", "-q", action="store_true", help="Suppress log output")
     parser.add_argument(
         "--provider",
-        choices=["gemini", "nvidia", "openrouter", "grok"],
+        choices=SUPPORTED_PROVIDERS,
         default=None,
         help="AI provider to use (default: from ULTRON_PROVIDER env or .env)",
     )
@@ -374,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     from ultron.memory.semantic import SemanticMemory
     from ultron.services import get_memory_service
 
-    if str(config.memory_file):
+    if config.memory_enabled:  # ULTRON_MEMORY_ENABLED=false keeps turns in RAM only
         memory: Memory = SemanticMemory(config.memory_file)
     else:
         memory = Memory()
@@ -421,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             event_handler=None,
             max_agent_transitions=10,
             max_retries=3,
+            llm_routing=_env_flag("ULTRON_LLM_ROUTING", True),
         )
 
         autonomous_executor = AutonomousExecutor(
