@@ -12,10 +12,11 @@ The process exits when stdin closes, so it cannot outlive JARVIS.
 import json
 import sys
 import wave
+from typing import Any
 
 SAMPLE_RATE_STT = 16000
 
-_models = {}
+_models: dict[str, Any] = {}
 
 
 def _tts(req):

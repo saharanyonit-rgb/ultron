@@ -54,6 +54,20 @@ def resolve_base_url(explicit: str | None = None) -> str:
     return value.rstrip("/")
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    return value not in ("0", "false", "no", "off")
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+
+
 class OllamaProvider(LLMProvider):
     """Provider for a local (or LAN) Ollama server."""
 
@@ -67,8 +81,19 @@ class OllamaProvider(LLMProvider):
         base_url: str | None = None,
         timeout: float = 300.0,
         client: httpx.Client | None = None,
+        think: bool | None = None,
+        num_ctx: int | None = None,
     ) -> None:
         self._model = model
+        # Reasoning models (qwen3, deepseek-r1, ...) think before answering by
+        # default. On a CPU-only PC that took 214 s for one short answer
+        # (qwen3:1.7b, i5-6400T) versus 2-8 s with thinking off, so it is off
+        # unless ULTRON_OLLAMA_THINK=true.
+        self._think = _env_bool("ULTRON_OLLAMA_THINK", False) if think is None else think
+        self._think_supported = True
+        # Ollama's default context (2-4k tokens) cuts off a prompt that carries
+        # 15-30 tool definitions plus the conversation.
+        self._num_ctx = num_ctx or _env_int("ULTRON_OLLAMA_NUM_CTX", 8192)
         self._system_prompt = system_prompt
         self._temperature = temperature
         self._base_url = resolve_base_url(base_url)
@@ -127,8 +152,10 @@ class OllamaProvider(LLMProvider):
             "model": self._model,
             "messages": self._messages,
             "stream": False,
-            "options": {"temperature": self._temperature},
+            "options": {"temperature": self._temperature, "num_ctx": self._num_ctx},
         }
+        if self._think_supported:
+            payload["think"] = self._think
         if tools:
             payload["tools"] = [
                 {
@@ -142,7 +169,16 @@ class OllamaProvider(LLMProvider):
                 for spec in tools
             ]
 
-        data = self._post_json("/api/chat", payload)
+        try:
+            data = self._post_json("/api/chat", payload)
+        except ProviderError as exc:
+            # Models without a thinking mode can reject the "think" field.
+            if "think" in payload and "think" in str(exc).lower():
+                self._think_supported = False
+                payload.pop("think")
+                data = self._post_json("/api/chat", payload)
+            else:
+                raise
         return self._parse_response(data)
 
     def feed_tool_results(self, results: list[ToolResult]) -> None:

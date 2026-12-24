@@ -267,7 +267,64 @@ def test_brain_provider_failure_falls_back_to_main_provider(monkeypatch):
 
     monkeypatch.setattr(orch, "_call_brain_once", fake_once)
     assert orch._call_brain("research", "q")[1] == "answer from main provider"
-    assert used == [False, True]
+    assert used[0] is False
+    assert (used[1].provider, used[1].model) == ("groq", "main-model")
+
+
+def _orchestrator_with_fallbacks(spec: str, **llm: Any) -> BrainOrchestrator:
+    config = MagicMock(spec=Config)
+    config.llm = LLMConfig(
+        groq_api_key="k", provider="groq", model="main-model", provider_fallback=spec, **llm
+    )
+    config.brain = BrainConfig()
+    return BrainOrchestrator(config=config, tools=[])
+
+
+def test_brain_fallback_chain_is_main_then_nvidia_then_ollama():
+    orch = _orchestrator_with_fallbacks(
+        "nvidia:nvidia/nemotron-x, ollama:qwen3:1.7b", nvidia_api_key="nk"
+    )
+    chain = orch._fallback_chain(orch._get_brain_config("research"))
+    assert [(c.provider, c.model) for c in chain] == [
+        ("groq", "main-model"),
+        ("nvidia", "nvidia/nemotron-x"),
+        ("ollama", "qwen3:1.7b"),
+    ]
+
+
+def test_brain_fallback_chain_skips_backups_without_a_key():
+    orch = _orchestrator_with_fallbacks("nvidia:nvidia/nemotron-x,ollama:qwen3:1.7b")
+    chain = orch._fallback_chain(orch._get_brain_config("research"))
+    assert [c.provider for c in chain] == ["groq", "ollama"]
+
+
+def test_brain_walks_the_whole_fallback_chain(monkeypatch):
+    orch = _orchestrator_with_fallbacks(
+        "nvidia:nvidia/nemotron-x,ollama:qwen3:1.7b", nvidia_api_key="nk"
+    )
+    tried: list[str] = []
+
+    def fake_once(brain, prompt, use_fallback):
+        name = "primary" if use_fallback is False else use_fallback.provider
+        tried.append(name)
+        if name != "ollama":
+            raise RuntimeError(f"{name} down")
+        return {}, "local answer", []
+
+    monkeypatch.setattr(orch, "_call_brain_once", fake_once)
+    assert orch._call_brain("research", "q")[1] == "local answer"
+    assert tried == ["primary", "groq", "nvidia", "ollama"]
+
+
+def test_brain_raises_the_last_error_when_every_provider_fails(monkeypatch):
+    orch = _orchestrator_with_fallbacks("ollama:qwen3:1.7b")
+
+    def fake_once(brain, prompt, use_fallback):
+        raise RuntimeError("down" if use_fallback is False else f"{use_fallback.provider} down")
+
+    monkeypatch.setattr(orch, "_call_brain_once", fake_once)
+    with pytest.raises(RuntimeError, match="ollama down"):
+        orch._call_brain("research", "q")
 
 
 # ---------------------------------------------------------------- computer tool selection
@@ -392,3 +449,25 @@ def test_notification_uses_non_blocking_toast(monkeypatch):
     tool = next(t for t in wd.get_tools() if t.name == "show_desktop_notification")
     assert tool.run(title="<t>", message="a & b") == {"shown": True, "method": "toast"}
     assert "MessageBox" not in scripts[0] and "&amp;" in scripts[0] and "&lt;t&gt;" in scripts[0]
+
+
+def test_planner_and_verifier_use_the_fallback_chain(monkeypatch):
+    orch = _orchestrator_with_fallbacks("ollama:qwen3:1.7b")
+    built: list[Any] = []
+
+    class _Brain:
+        def __init__(self, fb):
+            self.fb = fb
+
+        def verify(self, **kwargs):
+            if self.fb is False:
+                raise RuntimeError("401 Invalid API Key")
+            return _verification(VerificationStatus.PASSED)
+
+    def fake_get(kind, use_fallback=False):
+        built.append((kind, use_fallback if use_fallback is False else use_fallback.provider))
+        return _Brain(use_fallback)
+
+    monkeypatch.setattr(orch, "_get_or_create_brain", fake_get)
+    assert orch._verify_result("t", "e", "r", []).status == VerificationStatus.PASSED
+    assert built == [("verification", False), ("verification", "groq")]

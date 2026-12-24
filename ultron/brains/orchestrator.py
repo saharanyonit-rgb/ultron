@@ -20,12 +20,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from ultron.config import BrainConfig, BrainModelConfig, Config
 from ultron.context import ContextManager
 from ultron.llm.base import LLMProvider
 from ultron.recovery import RecoveryEngine
+
+_T = TypeVar("_T")
 
 logger = logging.getLogger("ultron.brains.orchestrator")
 
@@ -115,28 +117,53 @@ class BrainOrchestrator:
         self,
         brain_type_str: str,
         system_prompt: str | None = None,
-        use_fallback: bool = False,
+        use_fallback: bool | BrainModelConfig = False,
     ) -> LLMProvider:
+        """``use_fallback``: True for the first backup, or the backup config to use."""
         model_config = self._get_brain_config(brain_type_str)
-        if use_fallback:
-            model_config = self._fallback_config(model_config) or model_config
+        if isinstance(use_fallback, BrainModelConfig):
+            model_config = use_fallback
+        elif use_fallback:
+            chain = self._fallback_chain(model_config)
+            model_config = chain[0] if chain else model_config
         return self._provider_factory.create_provider(model_config, system_prompt=system_prompt)
 
     def _fallback_config(self, primary: BrainModelConfig) -> BrainModelConfig | None:
-        """The main configured provider/model, if it differs from the brain's own."""
+        """The first backup for a brain, or None."""
+        chain = self._fallback_chain(primary)
+        return chain[0] if chain else None
+
+    def _fallback_chain(self, primary: BrainModelConfig) -> list[BrainModelConfig]:
+        """Backups for a brain, in order: the main provider/model, then each
+        usable entry of ULTRON_PROVIDER_FALLBACK (e.g. NVIDIA, then local Ollama)."""
         llm = self._config.llm
+        candidates: list[tuple[str, str]] = []
         provider = str(getattr(llm, "provider", "") or "").strip().lower()
         model = str(getattr(llm, "model", "") or "").strip()
-        if not provider or not model:
-            return None
-        if provider == primary.provider.lower() and model == primary.model:
-            return None
-        return BrainModelConfig(
-            provider=provider,
-            model=model,
-            temperature=primary.temperature,
-            max_tokens=primary.max_tokens,
-        )
+        if provider and model:
+            candidates.append((provider, model))
+        try:
+            from ultron.llm import available_fallbacks
+
+            candidates.extend(available_fallbacks(self._config))
+        except Exception:  # a malformed spec must not break the primary path
+            logger.debug("ULTRON_PROVIDER_FALLBACK could not be read", exc_info=True)
+
+        chain: list[BrainModelConfig] = []
+        seen = {(primary.provider.lower(), primary.model)}
+        for prov, mod in candidates:
+            if (prov, mod) in seen:
+                continue
+            seen.add((prov, mod))
+            chain.append(
+                BrainModelConfig(
+                    provider=prov,
+                    model=mod,
+                    temperature=primary.temperature,
+                    max_tokens=primary.max_tokens,
+                )
+            )
+        return chain
 
     def _get_brain_config(self, brain_type_str: str) -> BrainModelConfig:
         # Config.brain is always materialised as a BrainConfig by Config.__init__.
@@ -152,7 +179,9 @@ class BrainOrchestrator:
         }
         return brain_map.get(brain_type_str, brain.fast)
 
-    def _get_or_create_brain(self, brain_type_str: str, use_fallback: bool = False) -> Any:
+    def _get_or_create_brain(
+        self, brain_type_str: str, use_fallback: bool | BrainModelConfig = False
+    ) -> Any:
         """Build a brain with a fresh provider and its own system prompt.
 
         A new provider per call means no conversation history leaks from one
@@ -328,34 +357,53 @@ class BrainOrchestrator:
     # -- single brain -----------------------------------------------------
 
     def _call_brain(self, brain_type: str, prompt: str) -> tuple[dict[str, Any], str, list[Any]]:
-        """Run a brain; if its provider fails, retry once on the main provider."""
+        """Run a brain; if its provider fails, rerun it on each backup in turn."""
+        return self._with_fallback(
+            brain_type, lambda fb: self._call_brain_once(brain_type, prompt, use_fallback=fb)
+        )
+
+    def _with_fallback(
+        self, brain_type: str, action: Callable[[bool | BrainModelConfig], _T]
+    ) -> _T:
+        """Run ``action`` on the brain's own provider, then on each backup.
+
+        ``action`` gets the ``use_fallback`` value to build its brain with.
+        Each rerun starts the step from scratch with a fresh provider, so no
+        half-finished tool conversation is carried between models.
+        """
         try:
-            return self._call_brain_once(brain_type, prompt, use_fallback=False)
+            return action(False)
         except Exception as exc:
             # Provider SDKs raise their own types (e.g. google-genai ServerError
             # for a 503), so any failure here is treated as a provider failure.
-            fallback = self._fallback_config(self._get_brain_config(brain_type))
-            if fallback is None:
+            chain = self._fallback_chain(self._get_brain_config(_canonical_brain(brain_type)))
+            if not chain:
                 raise
-            logger.warning(
-                "%s brain provider failed (%s); retrying on %s/%s",
-                brain_type,
-                str(exc)[:200],
-                fallback.provider,
-                fallback.model,
-            )
-            self._emit(
-                BrainOrchestrationEvent.AGENT_PROGRESS,
-                {
-                    "brain_type": brain_type,
-                    "fallback_provider": f"{fallback.provider}/{fallback.model}",
-                    "reason": str(exc)[:200],
-                },
-            )
-            return self._call_brain_once(brain_type, prompt, use_fallback=True)
+            last_exc: Exception = exc
+            for fallback in chain:
+                logger.warning(
+                    "%s brain provider failed (%s); retrying on %s/%s",
+                    brain_type,
+                    str(last_exc)[:200],
+                    fallback.provider,
+                    fallback.model,
+                )
+                self._emit(
+                    BrainOrchestrationEvent.AGENT_PROGRESS,
+                    {
+                        "brain_type": brain_type,
+                        "fallback_provider": f"{fallback.provider}/{fallback.model}",
+                        "reason": str(last_exc)[:200],
+                    },
+                )
+                try:
+                    return action(fallback)
+                except Exception as next_exc:
+                    last_exc = next_exc
+            raise last_exc from exc
 
     def _call_brain_once(
-        self, brain_type: str, prompt: str, use_fallback: bool
+        self, brain_type: str, prompt: str, use_fallback: bool | BrainModelConfig
     ) -> tuple[dict[str, Any], str, list[Any]]:
         brain = self._get_or_create_brain(brain_type, use_fallback=use_fallback)
         if brain_type == "research":
@@ -440,23 +488,25 @@ class BrainOrchestrator:
     # -- planned, multi-brain ---------------------------------------------
 
     def _run_planned(self, goal: str, context: BrainContext | None) -> BrainOrchestrationResult:
-        planner = self._get_or_create_brain("planning")
-        plan = planner.plan(
-            goal,
-            {
-                "available_agents": ["research", "coding", "computer", "fast"],
-                "constraints": (
-                    "research = read web pages, files, notes, memory; "
-                    "coding = code, files, git, commands; "
-                    "computer = control apps, windows, browser, mouse/keyboard, files, "
-                    "reminders, calendar, automations; "
-                    "fast = short answers and summaries. "
-                    "Do not add a separate verification task: every step is verified "
-                    "automatically. Use the fewest tasks that do the job (at most 6); "
-                    "do not add preparation steps that need no action, such as checking "
-                    "that a folder exists (tools create missing folders)."
-                ),
-            },
+        plan_context = {
+            "available_agents": ["research", "coding", "computer", "fast"],
+            "constraints": (
+                "research = read web pages, files, notes, memory; "
+                "coding = code, files, git, commands; "
+                "computer = control apps, windows, browser, mouse/keyboard, files, "
+                "reminders, calendar, automations; "
+                "fast = short answers and summaries. "
+                "Do not add a separate verification task: every step is verified "
+                "automatically. Use the fewest tasks that do the job (at most 6); "
+                "do not add preparation steps that need no action, such as checking "
+                "that a folder exists (tools create missing folders)."
+            ),
+        }
+        plan = self._with_fallback(
+            "planning",
+            lambda fb: self._get_or_create_brain("planning", use_fallback=fb).plan(
+                goal, plan_context
+            ),
         )
         tasks = [t for t in plan.tasks if _canonical_brain(t.agent) != "verification"]
         self._emit(
@@ -541,7 +591,14 @@ class BrainOrchestrator:
             + ("" if all_ok else " Say clearly which step failed and that later steps did not run.")
         )
         try:
-            final = self._get_or_create_brain("fast").answer(summary_prompt, use_tools=False).answer
+            final = self._with_fallback(
+                "fast",
+                lambda fb: (
+                    self._get_or_create_brain("fast", use_fallback=fb)
+                    .answer(summary_prompt, use_tools=False)
+                    .answer
+                ),
+            )
         except Exception as exc:  # summary is a nicety; never lose the step results
             logger.warning("Final summary failed: %s", exc)
             final = ""
@@ -566,12 +623,14 @@ class BrainOrchestrator:
         """Verify a stated result (needs context), else answer as a normal request."""
         if not context or not context.expected_outcome:
             return self._run_single("fast", goal, context)
-        brain = self._get_or_create_brain("verification")
-        result = brain.verify(
-            task_description=context.task or goal,
-            expected_outcome=context.expected_outcome,
-            actual_result=context.goal,
-            evidence=context.evidence,
+        result = self._with_fallback(
+            "verification",
+            lambda fb: self._get_or_create_brain("verification", use_fallback=fb).verify(
+                task_description=context.task or goal,
+                expected_outcome=context.expected_outcome,
+                actual_result=context.goal,
+                evidence=context.evidence,
+            ),
         )
         return BrainOrchestrationResult(
             success=True,
@@ -597,12 +656,14 @@ class BrainOrchestrator:
             },
         )
 
-        verification_brain = self._get_or_create_brain("verification")
-        result = verification_brain.verify(
-            task_description=task_description,
-            expected_outcome=expected_outcome,
-            actual_result=actual_result,
-            evidence=evidence,
+        result = self._with_fallback(
+            "verification",
+            lambda fb: self._get_or_create_brain("verification", use_fallback=fb).verify(
+                task_description=task_description,
+                expected_outcome=expected_outcome,
+                actual_result=actual_result,
+                evidence=evidence,
+            ),
         )
 
         self._emit(
